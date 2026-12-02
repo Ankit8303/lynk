@@ -2,7 +2,7 @@
 
 A fast, full-stack URL shortener with custom aliases, link expiration, QR code generation, and privacy-preserving click analytics.
 
-> **Note on naming:** The repository and packages are named `curlix-backend` / `curlix-frontend`, while the web application and API service are branded as **Lynk**.
+> **Note on naming:** The repository and packages are named `backend` / `frontend`, while the web application and API service are branded as **Lynk**.
 
 ---
 
