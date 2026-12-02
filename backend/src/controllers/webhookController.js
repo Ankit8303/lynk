@@ -6,7 +6,7 @@ const {
   listDeliveries,
   retryWebhookDelivery,
 } = require('../services/webhookService');
-const { drainInServerlessIfNeeded } = require('../queues/workerProcessor');
+const { drainQueueBatch, drainInServerlessIfNeeded } = require('../queues/workerProcessor');
 
 async function createWebhookHandler(req, res, next) {
   try {
@@ -60,6 +60,10 @@ async function listDeliveriesHandler(req, res, next) {
   try {
     const auth = await verifyLinkOwnership(req.params.code, req);
     if (!auth.ok) return res.status(auth.status).json({ error: auth.error });
+
+    if (process.env.NODE_ENV !== 'test' && !req.app?.get('embeddedWorkerActive')) {
+      await drainQueueBatch({ maxJobs: 25 }).catch(() => {});
+    }
 
     const { status, limit = '50', offset = '0' } = req.query;
     const parsedLimit = Math.min(100, Math.max(1, parseInt(limit, 10) || 50));

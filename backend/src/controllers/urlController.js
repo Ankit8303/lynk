@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const { createShortUrl, resolveShortCode, deleteShortUrl, updateShortUrl } = require('../services/urlService');
 const { enqueueClickEvent } = require('../queues/analyticsQueue');
+const { isQStashConfigured } = require('../queues/durableQueue');
 const { drainInServerlessIfNeeded } = require('../queues/workerProcessor');
 const { extractBearerToken } = require('../utils/linkAuth');
 const { validateLongUrl, validateAlias } = require('../utils/urlValidator');
@@ -52,6 +53,13 @@ async function shorten(req, res, next) {
       expiresAt: expires_at || null,
       webhook: webhook || null,
     });
+
+    if (webhook) {
+      await drainInServerlessIfNeeded(req, {
+        driver: isQStashConfigured() ? 'qstash' : 'redis',
+        maxJobs: 10,
+      });
+    }
 
     const baseUrl = process.env.BASE_URL || `${req.protocol}://${req.get('host')}`;
     const shortUrl = `${baseUrl}/${result.short_code}`;
@@ -123,6 +131,11 @@ async function deleteLink(req, res, next) {
 
     if (result.reason === 'not_found') return res.status(404).json({ error: 'Link not found' });
     if (result.reason === 'unauthorized') return res.status(401).json({ error: 'Unauthorized' });
+
+    await drainInServerlessIfNeeded(req, {
+      driver: isQStashConfigured() ? 'qstash' : 'redis',
+      maxJobs: 10,
+    });
 
     res.json({ message: 'Link deleted successfully' });
   } catch (err) {

@@ -1,5 +1,7 @@
 const { verifyLinkOwnership } = require('../utils/linkAuth');
 const { sweepExpiredLinks } = require('../services/urlService');
+const { isQStashConfigured } = require('../queues/durableQueue');
+const { drainInServerlessIfNeeded } = require('../queues/workerProcessor');
 const {
   getLinkHealth,
   checkUrlHealth,
@@ -27,6 +29,10 @@ async function triggerHealthCheck(req, res, next) {
     if (!auth.ok) return res.status(auth.status).json({ error: auth.error });
 
     await checkUrlHealth(auth.link);
+    await drainInServerlessIfNeeded(req, {
+      driver: isQStashConfigured() ? 'qstash' : 'redis',
+      maxJobs: 10,
+    });
     const health = await getLinkHealth(req.params.code);
     res.json(health);
   } catch (err) {
@@ -60,6 +66,10 @@ async function runScheduledChecksHandler(req, res, next) {
       runScheduledHealthChecks({ batchSize, staleMinutes }),
       sweepExpiredLinks(batchSize),
     ]);
+    await drainInServerlessIfNeeded(req, {
+      driver: isQStashConfigured() ? 'qstash' : 'redis',
+      maxJobs: 25,
+    });
     res.json({
       checkedCount: summary.checkedCount,
       expiredNotifiedCount: expiredCount,
