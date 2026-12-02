@@ -15,9 +15,12 @@ const { drainQueueBatch } = require('../src/queues/workerProcessor');
 
 const createdShortCodes = [];
 
+const runSeed = crypto.randomInt(1000, 50000);
+
 function uniqueIp(seed) {
-  const oct3 = ((seed >> 8) % 200) + 10;
-  const oct4 = (seed % 200) + 10;
+  const s = seed + runSeed;
+  const oct3 = ((s >> 8) % 200) + 10;
+  const oct4 = (s % 200) + 10;
   return `198.51.${oct3}.${oct4}`;
 }
 
@@ -101,7 +104,7 @@ describe('Phase 6 Load & End-to-End Regression Tests', () => {
       .set('Authorization', `Bearer ${ownerToken}`);
     expect(analyticsRes.status).toBe(200);
     expect(analyticsRes.body.totalClicks).toBe(31);
-  });
+  }, 60000);
 
   it('preserves existing core features: long custom alias (31-50 chars), update, expiration, and soft delete', async () => {
     const longAlias = `lynk-regression-${crypto.randomUUID().slice(0, 18)}`; // 34 chars

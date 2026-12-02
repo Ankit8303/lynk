@@ -22,23 +22,33 @@ app.use(
 );
 
 // CORS
+const envOrigins = [process.env.FRONTEND_URL, process.env.CORS_ORIGIN]
+  .filter(Boolean)
+  .flatMap((val) => val.split(','))
+  .map((origin) => origin.trim().replace(/\/+$/, ''))
+  .filter(Boolean);
+
 const allowedOrigins = [
-  process.env.FRONTEND_URL,
-  ...(process.env.NODE_ENV !== 'production'
-    ? ['http://localhost:5173', 'http://localhost:3000']
-    : []),
-].filter(Boolean);
+  ...new Set([
+    ...envOrigins,
+    ...(process.env.NODE_ENV !== 'production'
+      ? ['http://localhost:5173', 'http://localhost:3000']
+      : []),
+  ]),
+];
 
 app.use(
   cors({
     origin: (origin, cb) => {
-      if (!origin || allowedOrigins.includes(origin)) return cb(null, true);
+      const normalized = origin ? origin.replace(/\/+$/, '') : '';
+      if (!origin || allowedOrigins.includes(normalized)) return cb(null, true);
       cb(new Error('Not allowed by CORS'));
     },
     methods: ['GET', 'POST', 'PATCH', 'DELETE'],
     allowedHeaders: [
       'Content-Type',
       'Authorization',
+      'X-Admin-Key',
       'Idempotency-Key',
       'X-Request-Id',
       'Last-Event-ID',

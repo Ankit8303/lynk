@@ -190,5 +190,5 @@ npm run build
 
 1. **Supabase PostgreSQL:** Run `npm run migrate` against your Supabase database; use the pooled connection string (`port 6543`) for `DATABASE_URL` in production serverless environments.
 2. **Backend (Vercel Functions):** Deploy `backend/` using [backend/vercel.json](backend/vercel.json) and [backend/api/index.js](backend/api/index.js). Configure `CRON_SECRET`, `ADMIN_API_KEY`, `WEBHOOK_ENCRYPTION_KEY`, `DATABASE_URL`, `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, `BASE_URL`, `FRONTEND_URL`, and optionally `QSTASH_*`.
-3. **Background Workers:** Run `npm run worker` in a persistent worker runtime (or enable Upstash QStash + Vercel Cron schedules in `backend/vercel.json`).
+3. **Background Workers:** Run `npm run worker` in a persistent worker runtime, enable Upstash QStash (`QSTASH_TOKEN`, `QSTASH_WORKER_URL`), or trigger `/api/cron/process-queue` and `/api/cron/health-check`. Note: `backend/vercel.json` uses daily schedules (`0 0 * * *`, `15 0 * * *`) for Vercel Hobby plan compatibility; on Vercel Pro or an external scheduler (e.g., QStash Schedules / GitHub Actions / cron-job.org), you can trigger them every `1m` / `15m`.
 4. **Frontend (Vercel):** Deploy `frontend/` with `VITE_API_BASE_URL` pointing to your backend and update the `/:code` rewrite destination in [frontend/vercel.json](frontend/vercel.json).
