@@ -1,120 +1,49 @@
 # Lynk 
 
-A fast, full-stack URL shortener with custom aliases, link expiration, QR code generation, and privacy-preserving click analytics.
+A production-ready, fault-tolerant URL shortener featuring idempotent link creation, distributed Redis rate limiting, structured correlation logging, durable background analytics & webhook processing with exponential backoff and DLQ recovery, circuit breakers, SSRF-hardened link health monitoring, and real-time SSE analytics.
 
 > **Note on naming:** The repository and packages are named `backend` / `frontend`, while the web application and API service are branded as **Lynk**.
 
 ---
 
-## Features
+## Key Engineering Features
 
-- **Instant URL Shortening:** Generates 8-character `nanoid` short codes or accepts custom aliases (`2–50` alphanumeric characters, underscores, and hyphens).
-- **Redis-First Redirects:** Resolves short links from Upstash Redis (`24h` TTL) before falling back to PostgreSQL and warming the cache.
-- **Link Expiration & Lifecycle Management:** Set optional expiration timestamps (`expires_at`), update destination URLs or expirations, and soft-delete links (`is_active = false`).
-- **Token-Based Ownership (No Accounts Required):** Each shortened link returns a 32-character `owner_token` (stored hashed with `bcrypt` in PostgreSQL) used as a Bearer token to view analytics, edit, or delete the link.
-- **Browser Dashboard (`localStorage`):** Automatically saves created links and owner tokens in `localStorage` (`lynk_links`) for quick management on `/dashboard`, with dark/light theme support.
-- **QR Code Generation:** Generates client-side SVG QR codes for any created short URL via `qrcode.react`.
-- **Non-Blocking Click Analytics:** Redirect responses (`302`) return immediately while click metadata (device type parsed via `ua-parser-js`, referrer, and daily-salted IP hash) is inserted asynchronously into PostgreSQL.
-- **Analytics Dashboard:** Visualizes total clicks, 30-day click trends (`LineChart`), device breakdowns (`PieChart`), and top referrers using `recharts`.
+1. **Idempotency-Key Support (`POST /api/shorten`):** Prevents duplicate URL creation on retries or simultaneous concurrent requests using PostgreSQL transactions, unique constraints (`idempotency_keys`), canonical payload hashing, and `Idempotency-Replayed: true` responses.
+2. **Distributed Rate Limiting:** Atomic Upstash Redis sliding-window rate limits (`@upstash/ratelimit`) across all endpoints (`rl:create`, `rl:redirect`, `rl:analytics`, `rl:mutate`) with `X-RateLimit-*` and `Retry-After` headers and a per-instance fallback guard when Redis is unavailable.
+3. **Structured JSON Logging & Request Correlation IDs:** Generates/propagates `X-Request-Id` across HTTP requests via `AsyncLocalStorage` into background jobs and webhook deliveries.
+4. **Durable Analytics Queue:** Redirects (`302`) respond immediately after publishing click events (`event_id`) to Upstash Redis (or `@upstash/qstash` when configured, with PostgreSQL outbox fallback). Clicks are processed idempotently (`ON CONFLICT (event_id) DO NOTHING`).
+5. **Exponential Backoff Retries:** Failed background jobs and webhook deliveries automatically reschedule with exponential backoff + bounded jitter (`QUEUE_BASE_DELAY_MS`, `QUEUE_MAX_DELAY_MS`, `QUEUE_MAX_ATTEMPTS`).
+6. **Dead Letter Queue (DLQ) & Recovery:** Exhausted jobs move to `dead_letter_jobs` and Redis `lynk:q:dlq` with full error details and retry history, inspectable and manually replayable via `ADMIN_API_KEY`-protected APIs and `/admin/dlq`.
+7. **Circuit Breaker Pattern:** Protects PostgreSQL, Upstash Redis, and outbound HTTP with `CLOSED`, `OPEN`, and `HALF-OPEN` states, fast-fail `503` responses on database outages while keeping Redis-cached redirects alive, and PostgreSQL fallback when Redis is unavailable.
+8. **Link Health Monitoring (SSRF-Hardened):** Scheduled & on-demand destination checks recording status codes, latency, last success, and failure reasons with multi-failure thresholds (`degraded` -> `broken`), DNS-pinned socket lookups, private/metadata IP blocking, and manual redirect-hop validation.
+9. **Real-Time Analytics via SSE:** Authenticated `GET /api/analytics/:code/stream` using Redis version counters + in-process emitters, `Last-Event-ID` reconnection, bounded Vercel streaming windows, and automatic frontend polling fallback.
+10. **Reliable Webhook System:** Per-link webhook subscriptions for `link.created`, `link.clicked`, `link.deleted`, `link.expired`, `link.broken`, and `link.health_restored` with `HMAC-SHA256` signatures (`X-Lynk-Signature`), AES-256-GCM secret encryption at rest, delivery history, exponential retries, DLQ movement, and manual retry.
 
 ---
 
 ## Tech Stack
 
 ### Backend (`lynk backend`)
-- **Runtime & Framework:** Node.js (`>=18.0.0`), Express `^4.19.2`
-- **Database:** PostgreSQL via `pg` `^8.12.0` (configured for Supabase SSL when `supabase.co`/`supabase.com` is in `DATABASE_URL`)
-- **Cache & Rate Limiting:** Upstash Redis (`@upstash/redis` `^1.41.1`) & `@upstash/ratelimit` `^2.2.4`
-- **Security & Validation:** `helmet`, `cors`, `bcrypt`, `validator`, `nanoid`, `ua-parser-js`
+- **Runtime & Framework:** Node.js (`>=18.0.0`), Express `^4.19.2` (supports both Node server & Vercel Functions via `backend/api/index.js`)
+- **Database:** PostgreSQL (`pg` `^8.12.0` + versioned SQL migrations in `backend/src/db/migrations/`)
+- **Cache, Rate Limiting & Queue:** `@upstash/redis`, `@upstash/ratelimit`, `@upstash/qstash`
+- **Security & Testing:** `helmet`, `cors`, `bcrypt`, `validator`, `nanoid`, `ua-parser-js`, `vitest`, `supertest`
 
 ### Frontend (`lynk frontend`)
 - **Framework & Build:** React `^18.3.1`, Vite `^5.3.4`, React Router `^6.24.1`
-- **Styling:** Tailwind CSS `^3.4.6`, PostCSS, Autoprefixer
-- **HTTP, Charts & QR:** `axios`, `recharts`, `qrcode.react`
-
----
-
-## Project Structure
-
-```text
-Curlix-main/
-├── backend/
-│   ├── src/
-│   │   ├── app.js                  # Express app, Helmet, CORS, JSON parser, routes, error handler
-│   │   ├── server.js               # Entry point (loads dotenv, starts HTTP server on PORT)
-│   │   ├── controllers/
-│   │   │   ├── analyticsController.js
-│   │   │   ├── healthController.js
-│   │   │   └── urlController.js
-│   │   ├── db/
-│   │   │   ├── connection.js       # PostgreSQL connection pool
-│   │   │   └── schema.sql          # Tables & indexes (urls, analytics)
-│   │   ├── middleware/
-│   │   │   ├── errorHandler.js
-│   │   │   └── rateLimiter.js      # Upstash sliding-window + in-memory redirect rate limiters
-│   │   ├── queues/
-│   │   │   └── analyticsQueue.js   # Async click event logging with ua-parser-js
-│   │   ├── routes/
-│   │   │   └── index.js            # API, health, and /:code redirect routes
-│   │   ├── services/
-│   │   │   ├── analyticsService.js # Aggregated click queries
-│   │   │   ├── cacheService.js     # Upstash Redis get/set/delete helpers
-│   │   │   └── urlService.js       # Shorten, resolve, update, and soft-delete logic
-│   │   └── utils/
-│   │       ├── ipUtils.js          # Client IP extraction & daily-salted SHA-256 hashing
-│   │       ├── tokenUtils.js       # Owner token generation & bcrypt hashing/verification
-│   │       └── urlValidator.js     # URL validation, SSRF private-IP checks, reserved aliases
-│   ├── .env.example
-│   └── package.json
-└── frontend/
-    ├── public/
-    │   └── logo.png
-    ├── src/
-    │   ├── components/
-    │   │   ├── landing/
-    │   │   │   ├── Hero.jsx
-    │   │   │   └── HeroShortener.jsx
-    │   │   ├── LinkCard.jsx
-    │   │   ├── Navbar.jsx
-    │   │   ├── ShortenForm.jsx
-    │   │   └── ShortUrlResult.jsx
-    │   ├── context/
-    │   │   └── ThemeContext.jsx
-    │   ├── hooks/
-    │   │   └── useLocalLinks.js
-    │   ├── pages/
-    │   │   ├── Analytics.jsx       # /analytics/:code
-    │   │   ├── Dashboard.jsx       # /dashboard
-    │   │   ├── Home.jsx            # /
-    │   │   └── Shorten.jsx         # /app
-    │   ├── services/
-    │   │   └── api.js              # Axios client for /api/*
-    │   ├── App.jsx
-    │   ├── index.css
-    │   └── main.jsx
-    ├── .env.example
-    ├── package.json
-    ├── tailwind.config.js
-    ├── vercel.json                 # Vercel SPA + backend redirect rewrites & CSP headers
-    └── vite.config.js              # Dev server on :5173 with /api proxy
-```
+- **Styling & Visualization:** Tailwind CSS `^3.4.6`, `recharts`, `qrcode.react`, `axios`
 
 ---
 
 ## Getting Started
 
 ### Prerequisites
-- **Node.js** `>= 18.0.0` and `npm`
-- A **PostgreSQL** database (e.g., [Supabase](https://supabase.com/))
-- An **Upstash Redis** instance ([Upstash Console](https://console.upstash.com/))
+- **Node.js** `>= 18.0.0`
+- **PostgreSQL** database (e.g., Supabase)
+- **Upstash Redis** instance
+- *(Optional for serverless push delivery)* **Upstash QStash** credentials
 
-### 1. Database Setup
-
-Run the SQL in [`backend/src/db/schema.sql`](backend/src/db/schema.sql) against your PostgreSQL database (for example, in the Supabase SQL Editor). This creates:
-- `urls` (`id`, `short_code`, `long_url`, `owner_token_hash`, `custom_alias`, `created_at`, `expires_at`, `is_active`)
-- `analytics` (`id`, `url_id`, `clicked_at`, `referrer`, `user_agent`, `device_type`, `country`, `ip_hash`)
-
-### 2. Backend Setup
+### 1. Backend Setup & Database Migrations
 
 ```bash
 cd backend
@@ -122,168 +51,144 @@ npm install
 cp .env.example .env
 ```
 
-Edit `backend/.env` with your credentials:
-
-```env
-NODE_ENV=development
-PORT=3001
-
-# Supabase PostgreSQL (use port 6543 for pgBouncer pooling in production)
-DATABASE_URL=postgresql://postgres:[PASSWORD]@db.[PROJECT_REF].supabase.co:5432/postgres
-
-# Upstash Redis (REST SDK)
-UPSTASH_REDIS_REST_URL=https://[ENDPOINT].upstash.io
-UPSTASH_REDIS_REST_TOKEN=your_upstash_rest_token
-
-# bcrypt
-BCRYPT_SALT_ROUNDS=12
-
-# Public URL of this backend (used to build short URLs)
-BASE_URL=http://localhost:3001
-
-# Frontend URL (for CORS)
-FRONTEND_URL=http://localhost:5173
-```
-
-Start the backend:
+Configure `backend/.env`, then run all SQL migrations (`001`–`005`):
 
 ```bash
-# Development (with nodemon)
-npm run dev
-
-# Production
-npm start
+npm run migrate
 ```
 
-The API listens on `http://localhost:3001` by default.
+Start the API server and (optionally) the persistent background worker:
 
-### 3. Frontend Setup
+```bash
+# API server (development / production)
+npm run dev
+npm start
+
+# Persistent background worker runtime
+npm run worker
+```
+
+### 2. Frontend Setup
 
 ```bash
 cd frontend
 npm install
 cp .env.example .env
-```
-
-Verify `frontend/.env`:
-
-```env
-VITE_API_BASE_URL=http://localhost:3001
-```
-
-Start the frontend dev server:
-
-```bash
 npm run dev
 ```
 
-The app will be available at `http://localhost:5173`.
+Frontend runs at `http://localhost:5173` and backend at `http://localhost:3001`.
 
-Other frontend scripts:
+### 3. Running Tests & Production Builds
 
 ```bash
-npm run build     # Build production bundle into dist/
-npm run preview   # Preview production build locally
+# Backend unit, integration, concurrency, resilience, security & load tests
+cd backend
+npm test
+
+# Frontend production bundle
+cd frontend
+npm run build
 ```
+
+---
+
+## Environment Variables
+
+### Backend (`backend/.env`)
+
+| Variable | Required | Default / Example | Description |
+| :--- | :--- | :--- | :--- |
+| `NODE_ENV` | Yes | `development` | `development` or `production` |
+| `PORT` | No | `3001` | HTTP server port (local/Node runtime) |
+| `DATABASE_URL` | Yes | `postgresql://...` | PostgreSQL connection string (use Supabase port `6543` pooling in production) |
+| `UPSTASH_REDIS_REST_URL` | Yes | `https://...upstash.io` | Upstash Redis REST URL |
+| `UPSTASH_REDIS_REST_TOKEN` | Yes | `...` | Upstash Redis REST token |
+| `BCRYPT_SALT_ROUNDS` | No | `12` | Cost factor for `owner_token` hashing |
+| `BASE_URL` | Yes | `http://localhost:3001` | Public URL used to build `short_url` |
+| `FRONTEND_URL` | Yes | `http://localhost:5173` | Allowed CORS origin |
+| `ADMIN_API_KEY` | Prod | strong secret | Bearer / `x-admin-key` secret for `/api/admin/*` |
+| `CRON_SECRET` | Prod | strong secret | Bearer secret for `/api/cron/*` and `/api/workers/process` |
+| `WEBHOOK_ENCRYPTION_KEY` | Recommended | 32+ char secret | AES-256-GCM key for encrypting stored webhook signing secrets |
+| `WEBHOOK_TIMEOUT_MS` | No | `5000` | Outbound webhook request timeout |
+| `QUEUE_PREFIX` | No | `lynk:q` | Redis key prefix for durable queue |
+| `QUEUE_MAX_ATTEMPTS` | No | `5` | Max attempts before moving job to DLQ |
+| `QUEUE_BASE_DELAY_MS` | No | `1000` | Initial exponential backoff delay |
+| `QUEUE_MAX_DELAY_MS` | No | `60000` | Maximum backoff cap |
+| `WORKER_POLL_INTERVAL_MS` | No | `1000` | Worker idle poll interval |
+| `WORKER_BATCH_SIZE` | No | `25` | Jobs drained per batch |
+| `QSTASH_TOKEN` | Optional | — | Enables Upstash QStash HTTP push delivery |
+| `QSTASH_WORKER_URL` | Optional | `https://.../api/workers/qstash` | Public QStash callback endpoint |
+| `QSTASH_CURRENT_SIGNING_KEY` | Optional | — | QStash signature verification key |
+| `QSTASH_NEXT_SIGNING_KEY` | Optional | — | QStash rotated signature key |
+| `RATE_LIMIT_*_MAX` / `_WINDOW` | No | `10/1m`, `120/1m`, `30/1m`, `5/15m` | Overrides for `CREATE`, `REDIRECT`, `ANALYTICS`, `MUTATE` |
+| `CB_*` | No | `5/15s` (PG), `3/10s` (Redis), `5/30s` (HTTP) | Circuit breaker thresholds, reset timeouts, and call timeouts |
+| `HEALTH_FAILURE_THRESHOLD` | No | `3` | Consecutive failures before marking a link `broken` |
+| `HEALTH_CHECK_TIMEOUT_MS` | No | `5000` | Per-probe HTTP timeout |
+| `HEALTH_CHECK_INTERVAL_MINUTES` | No | `15` | Minimum interval between scheduled link checks |
+| `SSE_MAX_DURATION_MS` | No | `25000` | Bounded SSE connection window for Vercel compatibility |
+| `SSE_POLL_INTERVAL_MS` | No | `1000` | Cross-instance Redis version check interval during SSE |
+| `SSE_HEARTBEAT_MS` | No | `10000` | SSE heartbeat interval |
+| `SSE_RETRY_MS` | No | `2000` | SSE client reconnect delay |
+
+### Frontend (`frontend/.env`)
+- `VITE_API_BASE_URL`: Backend API origin (e.g., `http://localhost:3001` locally, or your deployed backend URL).
 
 ---
 
 ## Frontend Routes
 
-| Path | Page | Description |
+| Path | Page | Features |
 | :--- | :--- | :--- |
-| `/` | `Home` | Landing page with hero quick-shortener |
-| `/app` | `Shorten` | Full URL shortener form (custom alias, expiration, QR code, owner token) |
-| `/dashboard` | `Dashboard` | Manage links saved in browser `localStorage` |
-| `/analytics/:code` | `Analytics` | Click stats, 30-day trend, device breakdown, and top referrers |
+| `/` | `Home` | Hero quick-shortener with idempotency key & QR code |
+| `/app` | `Shorten` | Full URL shortener with custom alias, expiration, Idempotency-Key control, and trace |
+| `/dashboard` | `Dashboard` | Saved local links with live health badges, one-click health check, stats, and delete |
+| `/analytics/:code` | `Analytics` | Live SSE analytics stream (+ polling fallback), charts, destination health panel, and webhooks/deliveries UI |
+| `/admin/dlq` | `AdminDlq` | `ADMIN_API_KEY`-protected DLQ inspection, manual retry, queue stats, and circuit-breaker dashboard |
 
 ---
 
 ## API Reference
 
-All protected endpoints require the link's `owner_token` returned on creation:
-
-```http
-Authorization: Bearer <owner_token>
-```
-
 ### Health & Info
+- `GET /` — API metadata and endpoints
+- `GET /health` — Lightweight liveness probe
+- `GET /health/ready` — Readiness probe checking PostgreSQL, Redis, queue depths, and circuit breakers (`200` or `503`)
 
-| Method | Endpoint | Description |
-| :--- | :--- | :--- |
-| `GET` | `/` | Service metadata and endpoint directory |
-| `GET` | `/health` | Lightweight liveness probe (`200 OK`) |
-| `GET` | `/health/ready` | Readiness probe checking PostgreSQL and Redis latency (`200` or `503`) |
+### Links, Analytics & Health (`owner_token` Bearer Auth on protected routes)
+- `POST /api/shorten` — Create short link (supports `Idempotency-Key` header and optional inline `webhook` object)
+- `GET /:code` — `302` redirect (Redis cache -> PostgreSQL fallback) & durable click publish
+- `PATCH /api/links/:code` *(Owner)* — Update destination URL and/or `expires_at`
+- `DELETE /api/links/:code` *(Owner)* — Soft-delete link, purge cache, emit `link.deleted`
+- `GET /api/analytics/:code` *(Owner)* — Analytics snapshot (also used as polling fallback)
+- `GET /api/analytics/:code/stream` *(Owner)* — Real-time SSE analytics stream (`Last-Event-ID` supported)
+- `GET /api/links/:code/health` *(Owner)* — Current destination health status & recent probe history
+- `POST /api/links/:code/health/check` *(Owner)* — Run an immediate destination health check
+- `PATCH /api/links/:code/health` *(Owner)* — Toggle `monitoring_enabled`
 
-### Links & Analytics
+### Webhooks (`owner_token` Bearer Auth)
+- `POST /api/links/:code/webhooks` — Register webhook (`target_url`, `events`, optional `secret`)
+- `GET /api/links/:code/webhooks` — List webhooks (masked signing secret previews)
+- `DELETE /api/links/:code/webhooks/:webhookId` — Delete webhook
+- `GET /api/links/:code/webhooks/:webhookId/deliveries` — List delivery attempts & status history
+- `POST /api/links/:code/webhooks/:webhookId/deliveries/:deliveryId/retry` — Manually retry failed/DLQ delivery
 
-| Method | Endpoint | Auth | Rate Limit | Description |
-| :--- | :--- | :--- | :--- | :--- |
-| `POST` | `/api/shorten` | None | `10 req / 1 min` (Redis) | Create a short URL |
-| `GET` | `/:code` | None | `120 req / 1 min` (in-memory) | Redirect (`302`) to target URL & log click |
-| `GET` | `/api/analytics/:code` | Bearer token | `10 req / 1 min` (Redis) | Fetch click analytics for a link |
-| `PATCH` | `/api/links/:code` | Bearer token | `5 req / 15 min` (Redis) | Update `long_url` and/or `expires_at` |
-| `DELETE` | `/api/links/:code` | Bearer token | `5 req / 15 min` (Redis) | Soft-delete link and purge Redis cache |
-
-#### `POST /api/shorten`
-
-Request body:
-
-```json
-{
-  "long_url": "https://example.com/some/very/long/path",
-  "alias": "my-link",
-  "expires_at": "2026-12-31T23:59:59.000Z"
-}
-```
-(`alias` and `expires_at` are optional.)
-
-Response (`201 Created`):
-
-```json
-{
-  "short_url": "http://localhost:3001/my-link",
-  "short_code": "my-link",
-  "long_url": "https://example.com/some/very/long/path",
-  "owner_token": "<32-char-token>",
-  "created_at": "2026-12-02T06:00:00.000Z",
-  "expires_at": "2026-12-31T23:59:59.000Z"
-}
-```
-
-#### `GET /api/analytics/:code`
-
-Response (`200 OK`):
-
-```json
-{
-  "totalClicks": 42,
-  "clicksByDay": [
-    { "day": "2026-12-01T00:00:00.000Z", "clicks": 15 }
-  ],
-  "deviceBreakdown": {
-    "desktop": 28,
-    "mobile": 12,
-    "tablet": 2
-  },
-  "topReferrers": [
-    { "referrer": "Direct", "count": 30 }
-  ]
-}
-```
+### Admin, Workers & Cron (`ADMIN_API_KEY` / `CRON_SECRET` / QStash signature)
+- `GET /api/admin/dlq` — List DLQ jobs (`status`, `job_type`, `limit`, `offset`)
+- `GET /api/admin/dlq/:id` — Inspect DLQ job details & retry history
+- `POST /api/admin/dlq/:id/retry` — Manually replay DLQ job
+- `GET /api/admin/jobs/stats` — Queue depth & job status counts
+- `GET /api/admin/circuit-breakers` — Inspect circuit-breaker states & metrics
+- `POST /api/admin/circuit-breakers/:name/reset` — Reset a circuit breaker
+- `POST /api/workers/process` / `GET /api/cron/process-queue` — Drain pending/due retry jobs
+- `POST /api/workers/qstash` — Upstash QStash verified push worker endpoint
+- `GET /api/cron/health-check` — Scheduled link health checks & expired link sweep
 
 ---
 
-## Security & Privacy
+## Deployment (Vercel + Supabase + Upstash)
 
-- **SSRF Protection:** Blocks URLs targeting `localhost`, `127.x`, `10.x`, `172.16–31.x`, `192.168.x`, `169.254.x`, `::1`, `fc00:`, and `fe80:`; requires `http://` or `https://`.
-- **Reserved Codes:** Prevents registering system/single-letter aliases (`api`, `health`, `metrics`, `admin`, `static`, `assets`, `favicon.ico`, `robots.txt`, `sitemap.xml`, `a`–`z`).
-- **Privacy-Preserving Click Logs:** Raw IP addresses are never stored; IPs are hashed with SHA-256 using a daily rotating UTC date salt (`YYYY-MM-DD`).
-- **HTTP Hardening:** `helmet` security headers, strict origin CORS (`FRONTEND_URL`, plus `localhost:5173`/`localhost:3000` in non-production), `10kb` JSON body limit, and `trust proxy` enabled for Render/Vercel deployments.
-
----
-
-## Deployment
-
-- **Frontend (Vercel):** [`frontend/vercel.json`](frontend/vercel.json) configures SPA route rewrites (`/app`, `/dashboard`, `/analytics/:path*`), short-code redirect forwarding to the backend host, and security/CSP headers. Update the `destination` backend URL in `vercel.json` and `VITE_API_BASE_URL` to match your deployed backend domain.
-- **Backend (Render / Node host):** Set `NODE_ENV=production`, `DATABASE_URL` (pooled port `6543` recommended for Supabase), `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, `BASE_URL`, and `FRONTEND_URL`, and point uptime/health checks to `/health` or `/health/ready`.
+1. **Supabase PostgreSQL:** Run `npm run migrate` against your Supabase database; use the pooled connection string (`port 6543`) for `DATABASE_URL` in production serverless environments.
+2. **Backend (Vercel Functions):** Deploy `backend/` using [backend/vercel.json](backend/vercel.json) and [backend/api/index.js](backend/api/index.js). Configure `CRON_SECRET`, `ADMIN_API_KEY`, `WEBHOOK_ENCRYPTION_KEY`, `DATABASE_URL`, `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, `BASE_URL`, `FRONTEND_URL`, and optionally `QSTASH_*`.
+3. **Background Workers:** Run `npm run worker` in a persistent worker runtime (or enable Upstash QStash + Vercel Cron schedules in `backend/vercel.json`).
+4. **Frontend (Vercel):** Deploy `frontend/` with `VITE_API_BASE_URL` pointing to your backend and update the `/:code` rewrite destination in [frontend/vercel.json](frontend/vercel.json).

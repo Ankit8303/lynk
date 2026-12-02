@@ -4,10 +4,18 @@ import { QRCodeSVG } from 'qrcode.react';
 import { shortenUrl } from '../../services/api';
 import { useLocalLinks } from '../../hooks/useLocalLinks';
 
+function makeIdempotencyKey() {
+  if (typeof crypto !== 'undefined' && crypto.randomUUID) {
+    return crypto.randomUUID();
+  }
+  return `hero-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
 export default function HeroShortener() {
   const [longUrl, setLongUrl] = useState('');
   const [customSlug, setCustomSlug] = useState('');
   const [showSlug, setShowSlug] = useState(false);
+  const [idempotencyKey, setIdempotencyKey] = useState(() => makeIdempotencyKey());
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState(null);
@@ -26,6 +34,7 @@ export default function HeroShortener() {
       const data = await shortenUrl({
         longUrl: longUrl.trim(),
         alias: customSlug.trim() || undefined,
+        idempotencyKey,
       });
       setResult(data);
       saveLink({
@@ -59,6 +68,7 @@ export default function HeroShortener() {
     setLongUrl('');
     setCustomSlug('');
     setShowSlug(false);
+    setIdempotencyKey(makeIdempotencyKey());
   }
 
   const recent = links.slice(0, 3);
@@ -67,10 +77,17 @@ export default function HeroShortener() {
     <div className="space-y-4">
       <div className="studio-panel overflow-hidden">
         {/* Card header */}
-        <div className="px-5 py-3.5 bg-surface-elevated border-b border-surface-line flex items-center justify-between">
-          <span className="text-[12px] font-semibold text-ink">
-            {result ? 'Link ready' : 'Create a short link'}
-          </span>
+        <div className="px-5 py-3.5 bg-surface-elevated border-b border-surface-line flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="text-[12px] font-semibold text-ink">
+              {result ? 'Link ready' : 'Create a short link'}
+            </span>
+            {result?._meta?.replayed && (
+              <span className="px-2 py-0.5 rounded-full bg-accent-teal/10 border border-accent-teal/25 text-[10px] font-mono text-accent-teal">
+                idempotent replay
+              </span>
+            )}
+          </div>
           <span className="text-[11px] font-mono text-ink-dim">
             {result ? `/${result.short_code}` : 'POST /api/shorten'}
           </span>
@@ -90,7 +107,10 @@ export default function HeroShortener() {
                   id="hero-long-url"
                   type="url"
                   value={longUrl}
-                  onChange={(e) => setLongUrl(e.target.value)}
+                  onChange={(e) => {
+                    setLongUrl(e.target.value);
+                    setIdempotencyKey(makeIdempotencyKey());
+                  }}
                   disabled={loading}
                   placeholder="https://example.com/your-long-url"
                   className="field-input"

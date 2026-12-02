@@ -1,12 +1,15 @@
+const crypto = require('crypto');
 const { createShortUrl, resolveShortCode, deleteShortUrl, updateShortUrl } = require('../services/urlService');
 const { enqueueClickEvent } = require('../queues/analyticsQueue');
 const { validateLongUrl, validateAlias } = require('../utils/urlValidator');
 const { hashIp, getClientIp } = require('../utils/ipUtils');
+const { getRequestId } = require('../utils/requestContext');
+const { logger } = require('../utils/logger');
 const db = require('../db/connection');
 
 async function shorten(req, res, next) {
   try {
-    const { long_url, alias, expires_at } = req.body;
+    const { long_url, alias, expires_at, webhook } = req.body;
 
     const urlError = validateLongUrl(long_url);
     if (urlError) return res.status(400).json({ error: urlError });
@@ -28,6 +31,7 @@ async function shorten(req, res, next) {
       longUrl: long_url,
       alias: alias || null,
       expiresAt: expires_at || null,
+      webhook: webhook || null,
     });
 
     const baseUrl = process.env.BASE_URL || `${req.protocol}://${req.get('host')}`;
@@ -40,6 +44,7 @@ async function shorten(req, res, next) {
       owner_token: result.ownerToken,
       created_at: result.created_at,
       expires_at: result.expires_at,
+      ...(result.webhook ? { webhook: result.webhook } : {}),
     });
   } catch (err) {
     next(err);
@@ -53,16 +58,29 @@ async function redirect(req, res, next) {
 
     if (!url) return res.status(404).json({ error: 'Short link not found or expired' });
 
-    // Enqueue analytics job async — never block the redirect
+    // Publish click event to durable queue without blocking on DB analytics processing
     const ip = getClientIp(req);
-    enqueueClickEvent({
-      urlId: url.urlId,
-      referrer: req.headers['referer'] || req.headers['referrer'] || null,
-      userAgent: req.headers['user-agent'] || null,
-      country: null,
-      ipHash: hashIp(ip),
-      clickedAt: new Date().toISOString(),
-    });
+    try {
+      await enqueueClickEvent({
+        eventId: crypto.randomUUID(),
+        urlId: url.urlId,
+        shortCode: code,
+        longUrl: url.longUrl,
+        referrer: req.headers['referer'] || req.headers['referrer'] || null,
+        userAgent: req.headers['user-agent'] || null,
+        country: null,
+        ipHash: hashIp(ip),
+        clickedAt: new Date().toISOString(),
+        correlationId: getRequestId(),
+      });
+    } catch (queueErr) {
+      // Never block or break user redirect if queue publish transiently fails
+      logger.error('Failed to enqueue click analytics event', {
+        event: 'analytics.click.enqueue_failed',
+        urlId: url.urlId,
+        error: queueErr,
+      });
+    }
 
     res.redirect(302, url.longUrl);
   } catch (err) {

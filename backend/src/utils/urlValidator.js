@@ -1,16 +1,12 @@
 const validator = require('validator');
+const { isPrivateOrReservedIp } = require('./ssrfGuard');
 
-// Private/reserved IP ranges to block (SSRF protection)
-const PRIVATE_IP_RANGES = [
-  /^127\./,
-  /^10\./,
-  /^172\.(1[6-9]|2\d|3[01])\./,
-  /^192\.168\./,
-  /^169\.254\./,
-  /^::1$/,
-  /^fc00:/i,
-  /^fe80:/i,
+// Private/reserved hostname patterns to block (SSRF protection)
+const PRIVATE_HOST_PATTERNS = [
   /^localhost$/i,
+  /\.localhost$/i,
+  /\.local$/i,
+  /\.internal$/i,
 ];
 
 const RESERVED_CODES = new Set([
@@ -25,7 +21,15 @@ const ALIAS_REGEX = /^[a-zA-Z0-9_-]{2,50}$/;
 function isPrivateUrl(urlString) {
   try {
     const { hostname } = new URL(urlString);
-    return PRIVATE_IP_RANGES.some((re) => re.test(hostname));
+    const cleanHost = hostname.replace(/^\[|\]$/g, '').toLowerCase();
+    if (PRIVATE_HOST_PATTERNS.some((re) => re.test(cleanHost))) {
+      return true;
+    }
+    // If hostname is an IP literal, validate against all private/reserved IPv4 & IPv6 ranges
+    if (/^[\d.]+$/.test(cleanHost) || cleanHost.includes(':')) {
+      return isPrivateOrReservedIp(cleanHost);
+    }
+    return false;
   } catch {
     return true;
   }
@@ -51,4 +55,4 @@ function validateAlias(alias) {
   return null;
 }
 
-module.exports = { validateLongUrl, validateAlias, RESERVED_CODES };
+module.exports = { validateLongUrl, validateAlias, isPrivateUrl, RESERVED_CODES };

@@ -39,9 +39,14 @@ export default function Dashboard() {
           </div>
         )}
 
-        <p className="mt-8 text-[11px] font-mono text-ink-dim">
-          Links and owner tokens live only in localStorage — clearing browser data removes them.
-        </p>
+        <div className="mt-8 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] font-mono text-ink-dim">
+          <p>
+            Links and owner tokens live only in localStorage — clearing browser data removes them.
+          </p>
+          <Link to="/admin/dlq" className="hover:text-brand-500 transition-colors shrink-0">
+            admin DLQ &amp; resilience →
+          </Link>
+        </div>
       </div>
     </main>
   );

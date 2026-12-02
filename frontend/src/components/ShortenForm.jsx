@@ -1,13 +1,26 @@
 import { useState } from 'react';
 import { shortenUrl } from '../services/api';
 
+function makeKey() {
+  if (typeof crypto !== 'undefined' && crypto.randomUUID) {
+    return crypto.randomUUID();
+  }
+  return `lynk-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 export default function ShortenForm({ onSuccess }) {
   const [longUrl, setLongUrl] = useState('');
   const [alias, setAlias] = useState('');
   const [expiresAt, setExpiresAt] = useState('');
+  const [idempotencyKey, setIdempotencyKey] = useState(() => makeKey());
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [showAdvanced, setShowAdvanced] = useState(false);
+
+  function updateField(setter, value) {
+    setter(value);
+    setIdempotencyKey(makeKey());
+  }
 
   async function handleSubmit(e) {
     e.preventDefault();
@@ -21,11 +34,13 @@ export default function ShortenForm({ onSuccess }) {
         longUrl: longUrl.trim(),
         alias: alias.trim() || undefined,
         expiresAt: expiresAt || undefined,
+        idempotencyKey: idempotencyKey.trim() || undefined,
       });
       onSuccess(data);
       setLongUrl('');
       setAlias('');
       setExpiresAt('');
+      setIdempotencyKey(makeKey());
     } catch (err) {
       setError(err.response?.data?.error || 'Something went wrong. Please try again.');
     } finally {
@@ -43,7 +58,7 @@ export default function ShortenForm({ onSuccess }) {
           id="shorten-long-url"
           type="url"
           value={longUrl}
-          onChange={(e) => setLongUrl(e.target.value)}
+          onChange={(e) => updateField(setLongUrl, e.target.value)}
           placeholder="https://example.com/very-long-url-here"
           className="field-input"
           required
@@ -55,7 +70,7 @@ export default function ShortenForm({ onSuccess }) {
         onClick={() => setShowAdvanced((v) => !v)}
         className="text-[12px] font-mono text-ink-muted hover:text-brand-500 transition-colors"
       >
-        {showAdvanced ? '− hide options' : '+ alias & expiration'}
+        {showAdvanced ? '− hide options' : '+ alias, expiration & idempotency'}
       </button>
 
       {showAdvanced && (
@@ -70,7 +85,7 @@ export default function ShortenForm({ onSuccess }) {
                 id="shorten-alias"
                 type="text"
                 value={alias}
-                onChange={(e) => setAlias(e.target.value)}
+                onChange={(e) => updateField(setAlias, e.target.value)}
                 placeholder="my-link"
                 pattern="[a-zA-Z0-9_-]{2,50}"
                 className="field-input py-2"
@@ -85,9 +100,34 @@ export default function ShortenForm({ onSuccess }) {
               id="shorten-expires"
               type="datetime-local"
               value={expiresAt}
-              onChange={(e) => setExpiresAt(e.target.value)}
+              onChange={(e) => updateField(setExpiresAt, e.target.value)}
               className="field-input py-2"
             />
+          </div>
+          <div>
+            <div className="flex items-center justify-between mb-1.5">
+              <label htmlFor="shorten-idempotency" className="text-[11px] font-mono uppercase tracking-[0.08em] text-ink-dim">
+                Idempotency-Key
+              </label>
+              <button
+                type="button"
+                onClick={() => setIdempotencyKey(makeKey())}
+                className="text-[10px] font-mono text-ink-muted hover:text-brand-500 transition-colors"
+              >
+                regenerate
+              </button>
+            </div>
+            <input
+              id="shorten-idempotency"
+              type="text"
+              value={idempotencyKey}
+              onChange={(e) => setIdempotencyKey(e.target.value)}
+              placeholder="auto-generated key"
+              className="field-input py-2 text-[11px]"
+            />
+            <p className="text-[10px] font-mono text-ink-dim mt-1">
+              Re-submitting the same key &amp; payload replays the original link safely.
+            </p>
           </div>
         </div>
       )}

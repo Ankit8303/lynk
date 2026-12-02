@@ -103,6 +103,16 @@ export default function ShortUrlResult({ result, onDismiss }) {
           <div className="pl-[3.25rem] text-accent-green whitespace-pre">short_code   {result.short_code}</div>
           <div className="pl-[3.25rem] text-ink-muted whitespace-pre">stored       postgres</div>
           <div className="pl-[3.25rem] text-ink-muted whitespace-pre">cached       redis  ttl=86400s</div>
+          {result._meta?.idempotencyKey && (
+            <div className="pl-[3.25rem] text-ink-muted truncate">
+              idempotency  {result._meta.replayed ? 'replayed=true' : 'stored'} ({result._meta.idempotencyKey.slice(0, 14)}…)
+            </div>
+          )}
+          {result._meta?.requestId && (
+            <div className="pl-[3.25rem] text-ink-dim truncate">
+              request_id   {result._meta.requestId}
+            </div>
+          )}
           {result.expires_at && (
             <div className="pl-[3.25rem] text-accent-amber whitespace-pre">expires_at   {new Date(result.expires_at).toISOString()}</div>
           )}

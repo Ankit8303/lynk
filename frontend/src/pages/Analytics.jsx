@@ -1,11 +1,13 @@
-import { useState, useEffect } from 'react';
+import { useState, useMemo } from 'react';
 import { useParams, useLocation, Link } from 'react-router-dom';
 import {
   LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid,
   PieChart, Pie, Cell,
 } from 'recharts';
-import { fetchAnalytics } from '../services/api';
 import { useTheme } from '../context/ThemeContext';
+import { useRealtimeAnalytics } from '../hooks/useRealtimeAnalytics';
+import LinkHealthPanel from '../components/LinkHealthPanel';
+import WebhooksPanel from '../components/WebhooksPanel';
 
 const DEVICE_COLORS = {
   desktop: '#EA580C',
@@ -14,16 +16,45 @@ const DEVICE_COLORS = {
   unknown: '#78716C',
 };
 
+const CONNECTION_BADGE = {
+  live: { dot: 'bg-accent-green', text: 'text-accent-green', label: 'live (sse)' },
+  connecting: { dot: 'bg-accent-amber', text: 'text-accent-amber', label: 'connecting…' },
+  reconnecting: { dot: 'bg-accent-amber', text: 'text-accent-amber', label: 'reconnecting…' },
+  polling: { dot: 'bg-accent-teal', text: 'text-accent-teal', label: 'polling fallback' },
+  error: { dot: 'bg-accent-rose', text: 'text-accent-rose', label: 'disconnected' },
+  idle: { dot: 'bg-ink-dim', text: 'text-ink-dim', label: 'idle' },
+};
+
+function findStoredToken(code) {
+  try {
+    const items = JSON.parse(localStorage.getItem('lynk_links') || '[]');
+    return items.find((item) => item.short_code === code)?.owner_token || '';
+  } catch {
+    return '';
+  }
+}
+
 export default function Analytics() {
   const { code } = useParams();
   const location = useLocation();
   const { theme } = useTheme();
 
-  const [ownerToken, setOwnerToken] = useState(location.state?.ownerToken || '');
+  const initialToken = useMemo(
+    () => location.state?.ownerToken || findStoredToken(code),
+    [location.state, code]
+  );
+
+  const [ownerToken, setOwnerToken] = useState(initialToken);
   const [tokenInput, setTokenInput] = useState('');
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
+
+  const {
+    data,
+    loading,
+    error,
+    connectionStatus,
+    lastUpdatedAt,
+    refresh,
+  } = useRealtimeAnalytics(code, ownerToken);
 
   const isDark = theme === 'dark';
   const chartGrid = isDark ? 'rgba(255,255,255,0.06)' : 'rgba(22,21,19,0.07)';
@@ -32,24 +63,6 @@ export default function Analytics() {
   const tooltipBorder = isDark ? '#2E2B27' : '#DDD7CB';
   const tooltipText = isDark ? '#F5F2EB' : '#161513';
   const axisTickColor = '#78716C';
-
-  useEffect(() => {
-    if (ownerToken) loadAnalytics(ownerToken);
-  }, [ownerToken]);
-
-  async function loadAnalytics(token) {
-    setLoading(true);
-    setError('');
-    try {
-      const result = await fetchAnalytics(code, token);
-      setData(result);
-    } catch (err) {
-      setError(err.response?.data?.error || 'Failed to load analytics');
-      setData(null);
-    } finally {
-      setLoading(false);
-    }
-  }
 
   function handleTokenSubmit(e) {
     e.preventDefault();
@@ -61,6 +74,8 @@ export default function Analytics() {
     ? Object.entries(data.deviceBreakdown).map(([name, value]) => ({ name, value }))
     : [];
 
+  const statusMeta = CONNECTION_BADGE[connectionStatus] || CONNECTION_BADGE.idle;
+
   return (
     <main className="min-h-[calc(100vh-4rem)] py-14 px-6">
       <div className="max-w-4xl mx-auto">
@@ -68,22 +83,41 @@ export default function Analytics() {
           ← my links
         </Link>
 
-        <div className="mb-8">
-          <span className="section-eyebrow">Analytics</span>
-          <h1 className="font-display text-[28px] sm:text-[32px] font-bold tracking-[-0.02em] text-ink leading-tight">
-            <span className="font-mono text-brand-500">/{code}</span>
-          </h1>
-          {data && (
-            <p className="text-ink-muted text-[13px] mt-1 font-mono">
-              {data.totalClicks} {data.totalClicks === 1 ? 'click' : 'clicks'} total
-            </p>
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
+          <div>
+            <span className="section-eyebrow">Analytics</span>
+            <h1 className="font-display text-[28px] sm:text-[32px] font-bold tracking-[-0.02em] text-ink leading-tight">
+              <span className="font-mono text-brand-500">/{code}</span>
+            </h1>
+            {data && (
+              <p className="text-ink-muted text-[13px] mt-1 font-mono">
+                {data.totalClicks} {data.totalClicks === 1 ? 'click' : 'clicks'} total
+                {lastUpdatedAt ? ` · updated ${new Date(lastUpdatedAt).toLocaleTimeString()}` : ''}
+              </p>
+            )}
+          </div>
+
+          {ownerToken && (
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-surface-card border border-surface-line text-[11px] font-mono">
+                <span className={`w-1.5 h-1.5 rounded-full ${statusMeta.dot}`} />
+                <span className={statusMeta.text}>{statusMeta.label}</span>
+              </span>
+              <button
+                type="button"
+                onClick={refresh}
+                className="btn-secondary py-1 px-2.5 text-[11px] font-mono"
+              >
+                refresh
+              </button>
+            </div>
           )}
         </div>
 
         {!ownerToken && (
           <div className="studio-panel p-5 mb-6">
             <p className="text-ink-muted text-[13px] mb-4">
-              Enter your owner token to view analytics for this link.
+              Enter your owner token to view analytics, health checks, and webhooks for this link.
             </p>
             <form onSubmit={handleTokenSubmit} className="flex gap-2">
               <input
@@ -106,7 +140,7 @@ export default function Analytics() {
           </div>
         )}
 
-        {loading && (
+        {loading && !data && (
           <div className="text-center py-16 text-ink-muted text-[13px] font-mono">
             loading analytics…
           </div>
@@ -238,6 +272,12 @@ export default function Analytics() {
                 )}
               </div>
             </div>
+
+            {/* Destination Health Monitor */}
+            <LinkHealthPanel code={code} ownerToken={ownerToken} />
+
+            {/* Webhooks Configuration & Delivery History */}
+            <WebhooksPanel code={code} ownerToken={ownerToken} />
           </div>
         )}
       </div>

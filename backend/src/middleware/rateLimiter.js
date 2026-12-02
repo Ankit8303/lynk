@@ -1,15 +1,48 @@
 const { Ratelimit } = require('@upstash/ratelimit');
 const { getRedisClient } = require('../services/cacheService');
+const { redisBreaker } = require('../services/circuitBreakers');
 const { getClientIp } = require('../utils/ipUtils');
+const { logger } = require('../utils/logger');
 
-function makeRateLimiter({ window, max, prefix, message }) {
+function parseWindowMs(windowStr) {
+  const match = String(windowStr || '1 m').trim().match(/^(\d+)\s*(ms|s|m|h|d)$/i);
+  if (!match) return 60000;
+  const n = parseInt(match[1], 10);
+  const unit = match[2].toLowerCase();
+  const multipliers = { ms: 1, s: 1000, m: 60000, h: 3600000, d: 86400000 };
+  return n * (multipliers[unit] || 60000);
+}
+
+function makeFallbackLimiter(prefix, max, windowMs) {
+  const store = new Map();
+  return function checkFallback(ip) {
+    const now = Date.now();
+    const key = `${prefix}:${ip}`;
+    const entry = store.get(key);
+    if (!entry || now > entry.reset) {
+      if (store.size > 10000) store.clear();
+      store.set(key, { count: 1, reset: now + windowMs });
+      return { success: true, limit: max, remaining: max - 1, reset: now + windowMs };
+    }
+    entry.count++;
+    return {
+      success: entry.count <= max,
+      limit: max,
+      remaining: Math.max(0, max - entry.count),
+      reset: entry.reset,
+    };
+  };
+}
+
+function makeRateLimiter({ window, max, prefix, message, redisClient }) {
   let limiter;
-  const ephemeralCache = new Map();
+  const ephemeralCache = process.env.NODE_ENV === 'test' ? false : new Map();
+  const checkFallback = makeFallbackLimiter(prefix, max, parseWindowMs(window));
 
   function getLimiter() {
     if (!limiter) {
       limiter = new Ratelimit({
-        redis: getRedisClient(),
+        redis: redisClient || getRedisClient(),
         limiter: Ratelimit.slidingWindow(max, window),
         prefix,
         ephemeralCache,
@@ -20,71 +53,85 @@ function makeRateLimiter({ window, max, prefix, message }) {
     return limiter;
   }
 
-  return async function (req, res, next) {
-    try {
-      const ip = getClientIp(req);
-      const { success, limit, remaining, reset } = await getLimiter().limit(ip);
-
-      res.setHeader('X-RateLimit-Limit', limit);
-      res.setHeader('X-RateLimit-Remaining', Math.max(0, remaining));
-      res.setHeader('X-RateLimit-Reset', reset);
-
-      if (!success) {
-        return res.status(429).json({ error: message || 'Too many requests, please try again later.' });
+  return async function rateLimitMiddleware(req, res, next) {
+    const ip = getClientIp(req);
+    const { success, limit, remaining, reset, fallback } = await redisBreaker.execute(
+      async () => {
+        const resLimit = await getLimiter().limit(ip);
+        return { ...resLimit, fallback: false };
+      },
+      (err) => {
+        logger.warn('Rate limiter falling back to per-instance guard (Redis unavailable)', {
+          event: 'ratelimit.fallback',
+          prefix,
+          breakerState: redisBreaker.getState(),
+          error: err,
+        });
+        return { ...checkFallback(ip), fallback: true };
       }
-      next();
-    } catch (err) {
-      console.error('Rate limiter error:', err.message);
-      next();
+    );
+
+    res.setHeader('X-RateLimit-Limit', String(limit));
+    res.setHeader('X-RateLimit-Remaining', String(Math.max(0, remaining)));
+    res.setHeader('X-RateLimit-Reset', String(reset));
+    if (fallback) {
+      res.setHeader('X-RateLimit-Mode', 'fallback');
     }
+
+    if (!success) {
+      const retryAfterSec = Math.max(1, Math.ceil((reset - Date.now()) / 1000));
+      res.setHeader('Retry-After', String(retryAfterSec));
+      logger.warn('Rate limit exceeded', {
+        event: 'ratelimit.exceeded',
+        prefix,
+        ip,
+        limit,
+        reset,
+        fallback,
+      });
+      return res.status(429).json({ error: message || 'Too many requests, please try again later.' });
+    }
+    next();
   };
 }
 
-// In-memory rate limiter for high-volume redirect endpoint (zero Redis cost)
-const redirectCounts = new Map();
-setInterval(() => {
-  const now = Date.now();
-  for (const [key, entry] of redirectCounts) {
-    if (now > entry.resetAt) redirectCounts.delete(key);
-  }
-}, 5 * 60 * 1000).unref();
-
-function redirectLimiter(req, res, next) {
-  const key = getClientIp(req);
-  const now = Date.now();
-  const windowMs = 60 * 1000;
-  const max = 120;
-
-  const entry = redirectCounts.get(key);
-  if (!entry || now > entry.resetAt) {
-    redirectCounts.set(key, { count: 1, resetAt: now + windowMs });
-    res.setHeader('X-RateLimit-Limit', max);
-    res.setHeader('X-RateLimit-Remaining', max - 1);
-    return next();
-  }
-
-  entry.count++;
-  res.setHeader('X-RateLimit-Limit', max);
-  res.setHeader('X-RateLimit-Remaining', Math.max(0, max - entry.count));
-
-  if (entry.count > max) {
-    return res.status(429).json({ error: 'Too many requests.' });
-  }
-  next();
+function intEnv(name, fallback) {
+  const parsed = parseInt(process.env[name], 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
 const createLimiter = makeRateLimiter({
-  window: '1 m',
-  max: 10,
+  window: process.env.RATE_LIMIT_CREATE_WINDOW || '1 m',
+  max: intEnv('RATE_LIMIT_CREATE_MAX', 10),
   prefix: 'rl:create',
   message: 'Too many requests, please try again later.',
 });
 
+const redirectLimiter = makeRateLimiter({
+  window: process.env.RATE_LIMIT_REDIRECT_WINDOW || '1 m',
+  max: intEnv('RATE_LIMIT_REDIRECT_MAX', 120),
+  prefix: 'rl:redirect',
+  message: 'Too many requests.',
+});
+
+const analyticsLimiter = makeRateLimiter({
+  window: process.env.RATE_LIMIT_ANALYTICS_WINDOW || '1 m',
+  max: intEnv('RATE_LIMIT_ANALYTICS_MAX', 30),
+  prefix: 'rl:analytics',
+  message: 'Too many analytics requests, please try again later.',
+});
+
 const mutateLimiter = makeRateLimiter({
-  window: '15 m',
-  max: 5,
+  window: process.env.RATE_LIMIT_MUTATE_WINDOW || '15 m',
+  max: intEnv('RATE_LIMIT_MUTATE_MAX', 5),
   prefix: 'rl:mutate',
   message: 'Too many edit/delete attempts. Try again later.',
 });
 
-module.exports = { createLimiter, redirectLimiter, mutateLimiter };
+module.exports = {
+  makeRateLimiter,
+  createLimiter,
+  redirectLimiter,
+  analyticsLimiter,
+  mutateLimiter,
+};

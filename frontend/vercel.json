@@ -17,6 +17,10 @@
       "destination": "/index.html"
     },
     {
+      "source": "/admin/:path*",
+      "destination": "/index.html"
+    },
+    {
       "source": "/:code([a-zA-Z0-9_-]{1,50})",
       "destination": "https://backend-gamma-liard-60.vercel.app/:code"
     },
@@ -39,7 +43,7 @@
         },
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'self'; script-src 'self' 'unsafe-inline'; connect-src 'self' https://*.onrender.com https://*.upstash.io; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://api.qrserver.com;"
+          "value": "default-src 'self'; script-src 'self' 'unsafe-inline'; connect-src 'self' https://*.onrender.com https://*.vercel.app https://*.upstash.io; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://api.qrserver.com;"
         }
       ]
     }

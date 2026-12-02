@@ -2,9 +2,16 @@ const express = require('express');
 const helmet = require('helmet');
 const cors = require('cors');
 const routes = require('./routes');
+const { requestCorrelationMiddleware } = require('./middleware/requestCorrelation');
 const { errorHandler } = require('./middleware/errorHandler');
 
 const app = express();
+
+// Trust proxy for correct IP detection behind Render/Vercel
+app.set('trust proxy', 1);
+
+// Request correlation ID & structured HTTP access logging
+app.use(requestCorrelationMiddleware);
 
 // Security headers
 app.use(
@@ -29,14 +36,26 @@ app.use(
       cb(new Error('Not allowed by CORS'));
     },
     methods: ['GET', 'POST', 'PATCH', 'DELETE'],
-    allowedHeaders: ['Content-Type', 'Authorization'],
+    allowedHeaders: [
+      'Content-Type',
+      'Authorization',
+      'Idempotency-Key',
+      'X-Request-Id',
+      'Last-Event-ID',
+      'Cache-Control',
+    ],
+    exposedHeaders: [
+      'X-Request-Id',
+      'Idempotency-Replayed',
+      'X-RateLimit-Limit',
+      'X-RateLimit-Remaining',
+      'X-RateLimit-Reset',
+      'Retry-After',
+    ],
   })
 );
 
 app.use(express.json({ limit: '10kb' }));
-
-// Trust proxy for correct IP detection behind Render/Vercel
-app.set('trust proxy', 1);
 
 // Routes
 app.use(routes);

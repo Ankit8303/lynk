@@ -4,6 +4,7 @@ import Home from './pages/Home';
 import Shorten from './pages/Shorten';
 import Dashboard from './pages/Dashboard';
 import Analytics from './pages/Analytics';
+import AdminDlq from './pages/AdminDlq';
 
 export default function App() {
   return (
@@ -14,6 +15,7 @@ export default function App() {
         <Route path="/app" element={<Shorten />} />
         <Route path="/dashboard" element={<Dashboard />} />
         <Route path="/analytics/:code" element={<Analytics />} />
+        <Route path="/admin/dlq" element={<AdminDlq />} />
         <Route
           path="*"
           element={
