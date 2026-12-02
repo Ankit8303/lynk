@@ -1,4 +1,4 @@
-# Lynk (Curlix)
+# Lynk 
 
 A fast, full-stack URL shortener with custom aliases, link expiration, QR code generation, and privacy-preserving click analytics.
 
