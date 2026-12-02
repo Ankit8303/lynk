@@ -16,12 +16,21 @@ export function useLocalLinks() {
   }, [links]);
 
   function saveLink(linkData) {
-    setLinks((prev) => [linkData, ...prev]);
+    setLinks((prev) => [
+      linkData,
+      ...prev.filter((l) => l.short_code !== linkData.short_code),
+    ]);
+  }
+
+  function updateLocalLink(shortCode, patch) {
+    setLinks((prev) =>
+      prev.map((l) => (l.short_code === shortCode ? { ...l, ...patch } : l))
+    );
   }
 
   function removeLink(shortCode) {
     setLinks((prev) => prev.filter((l) => l.short_code !== shortCode));
   }
 
-  return { links, saveLink, removeLink };
+  return { links, saveLink, updateLocalLink, removeLink };
 }

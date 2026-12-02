@@ -6,6 +6,7 @@ const {
   enqueueJob,
   getQueueStats,
 } = require('../queues/durableQueue');
+const { drainInServerlessIfNeeded } = require('../queues/workerProcessor');
 const { logger } = require('../utils/logger');
 
 async function listDlq(req, res, next) {
@@ -116,6 +117,8 @@ async function retryDlqJob(req, res, next) {
 
     await getRedisClient().hdel(keys.dlq, dlqRow.event_id).catch(() => {});
 
+    await drainInServerlessIfNeeded(req, { driver: enqueued.driver, prefix, maxJobs: 10 });
+
     logger.info('DLQ job manually replayed', {
       event: 'queue.dlq.replayed',
       dlqId: dlqRow.id,
@@ -140,7 +143,12 @@ async function getQueueStatsHandler(req, res, next) {
   try {
     const prefix = req.query.prefix || DEFAULT_QUEUE_PREFIX;
     const [redisStats, pgDlqRes, pgJobsRes] = await Promise.all([
-      getQueueStats({ prefix }),
+      getQueueStats({ prefix }).catch(() => ({
+        pending: 0,
+        retrying: 0,
+        dlqRedis: 0,
+        unavailable: true,
+      })),
       db.query(`SELECT COUNT(*) AS unreplayed FROM dead_letter_jobs WHERE replayed_at IS NULL`),
       db.query(
         `SELECT status, COUNT(*) AS count

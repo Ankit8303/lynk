@@ -6,6 +6,7 @@ const {
   listDeliveries,
   retryWebhookDelivery,
 } = require('../services/webhookService');
+const { drainInServerlessIfNeeded } = require('../queues/workerProcessor');
 
 async function createWebhookHandler(req, res, next) {
   try {
@@ -95,6 +96,13 @@ async function retryDeliveryHandler(req, res, next) {
     });
 
     if (!result.ok) return res.status(result.status).json({ error: result.error });
+
+    await drainInServerlessIfNeeded(req, {
+      driver: result.driver,
+      prefix: req.query.prefix,
+      maxJobs: 10,
+    });
+
     res.json({
       message: 'Webhook delivery re-enqueued',
       deliveryId: result.deliveryId,

@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { QRCodeSVG } from 'qrcode.react';
 import { shortenUrl } from '../../services/api';
 import { useLocalLinks } from '../../hooks/useLocalLinks';
+import { copyToClipboard } from '../../utils/clipboard';
 
 function makeIdempotencyKey() {
   if (typeof crypto !== 'undefined' && crypto.randomUUID) {
@@ -46,17 +47,22 @@ export default function HeroShortener() {
         expires_at: data.expires_at,
       });
     } catch (err) {
+      const status = err.response?.status;
+      if (status && status >= 400 && status < 500) {
+        setIdempotencyKey(makeIdempotencyKey());
+      }
       setError(err.response?.data?.error || 'Could not reach the API. Is the backend running?');
     } finally {
       setLoading(false);
     }
   }
 
-  function copyText(value, setter) {
-    navigator.clipboard.writeText(value).then(() => {
+  async function copyText(value, setter) {
+    const ok = await copyToClipboard(value);
+    if (ok) {
       setter(true);
       setTimeout(() => setter(false), 1800);
-    });
+    }
   }
 
   function reset() {
@@ -137,7 +143,11 @@ export default function HeroShortener() {
                     </label>
                     <button
                       type="button"
-                      onClick={() => { setShowSlug(false); setCustomSlug(''); }}
+                      onClick={() => {
+                        setShowSlug(false);
+                        setCustomSlug('');
+                        setIdempotencyKey(makeIdempotencyKey());
+                      }}
                       className="text-[11px] font-mono text-ink-dim hover:text-ink transition-colors"
                     >
                       remove
@@ -149,9 +159,10 @@ export default function HeroShortener() {
                       id="hero-custom-slug"
                       type="text"
                       value={customSlug}
-                      onChange={(e) =>
-                        setCustomSlug(e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, ''))
-                      }
+                      onChange={(e) => {
+                        setCustomSlug(e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, ''));
+                        setIdempotencyKey(makeIdempotencyKey());
+                      }}
                       placeholder="launch-day"
                       maxLength={50}
                       autoFocus
@@ -185,7 +196,7 @@ export default function HeroShortener() {
                   <a
                     href={result.short_url}
                     target="_blank"
-                    rel="noopener noreferrer"
+                    rel="noopener"
                     className="flex-1 text-[14px] font-mono text-ink hover:text-brand-500 truncate transition-colors"
                   >
                     {result.short_url}
@@ -284,7 +295,7 @@ export default function HeroShortener() {
                   <a
                     href={link.short_url}
                     target="_blank"
-                    rel="noopener noreferrer"
+                    rel="noopener"
                     className="block text-[12px] font-mono text-ink hover:text-brand-500 truncate transition-colors"
                   >
                     {link.short_url.replace(/^https?:\/\//, '')}

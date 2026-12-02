@@ -1,6 +1,7 @@
 const { getAnalytics } = require('../services/analyticsService');
 const { verifyLinkOwnership } = require('../utils/linkAuth');
 const { analyticsEmitter, getAnalyticsVersion } = require('../services/analyticsEvents');
+const { drainQueueBatch } = require('../queues/workerProcessor');
 const { logger } = require('../utils/logger');
 
 function intEnv(name, fallback) {
@@ -22,6 +23,10 @@ async function analytics(req, res, next) {
   try {
     const auth = await verifyLinkOwnership(req.params.code, req);
     if (!auth.ok) return res.status(auth.status).json({ error: auth.error });
+
+    if (process.env.NODE_ENV !== 'test' && !req.app?.get('embeddedWorkerActive')) {
+      await drainQueueBatch({ maxJobs: 25 }).catch(() => {});
+    }
 
     const data = await getAnalytics(req.params.code);
     if (!data) return res.status(404).json({ error: 'Link not found' });
@@ -66,6 +71,9 @@ async function streamAnalytics(req, res, next) {
       if (closed || checking) return;
       checking = true;
       try {
+        if (process.env.NODE_ENV !== 'test' && !req.app?.get('embeddedWorkerActive')) {
+          await drainQueueBatch({ maxJobs: 25 }).catch(() => {});
+        }
         const [ver, data] = await Promise.all([
           getAnalyticsVersion(urlId),
           getAnalytics(shortCode),

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { deleteLink, fetchLinkHealth, triggerLinkHealthCheck } from '../services/api';
+import { deleteLink, fetchLinkHealth, triggerLinkHealthCheck, updateLink } from '../services/api';
+import { copyToClipboard } from '../utils/clipboard';
 
 const HEALTH_BADGE = {
   healthy: 'text-accent-green bg-accent-green/10 border-accent-green/25',
@@ -9,12 +10,24 @@ const HEALTH_BADGE = {
   unknown: 'text-ink-dim bg-surface-elevated border-surface-line',
 };
 
-export default function LinkCard({ link, onDelete }) {
+function toLocalDateTimeValue(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+export default function LinkCard({ link, onUpdate, onDelete }) {
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
   const [health, setHealth] = useState(null);
   const [checking, setChecking] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [editUrl, setEditUrl] = useState(link.long_url);
+  const [editExpiresAt, setEditExpiresAt] = useState(() => toLocalDateTimeValue(link.expires_at));
 
   useEffect(() => {
     let active = true;
@@ -45,21 +58,61 @@ export default function LinkCard({ link, onDelete }) {
 
   async function handleDelete() {
     if (!window.confirm('Delete this link? This cannot be undone.')) return;
+    if (!link.owner_token) {
+      onDelete(link.short_code);
+      return;
+    }
     setDeleting(true);
+    setError('');
     try {
       await deleteLink(link.short_code, link.owner_token);
       onDelete(link.short_code);
     } catch (err) {
+      if (err.response?.status === 404) {
+        onDelete(link.short_code);
+        return;
+      }
       setError(err.response?.data?.error || 'Delete failed');
       setDeleting(false);
     }
   }
 
-  function copyShort() {
-    navigator.clipboard.writeText(link.short_url).then(() => {
+  function startEdit() {
+    setEditUrl(link.long_url);
+    setEditExpiresAt(toLocalDateTimeValue(link.expires_at));
+    setError('');
+    setEditing((v) => !v);
+  }
+
+  async function handleSaveEdit(e) {
+    e.preventDefault();
+    if (!link.owner_token) return;
+    if (!editUrl.trim()) return setError('Destination URL is required');
+    setSaving(true);
+    setError('');
+    try {
+      const res = await updateLink(link.short_code, link.owner_token, {
+        long_url: editUrl.trim(),
+        expires_at: editExpiresAt ? new Date(editExpiresAt).toISOString() : null,
+      });
+      onUpdate?.(link.short_code, {
+        long_url: res.url.long_url,
+        expires_at: res.url.expires_at,
+      });
+      setEditing(false);
+    } catch (err) {
+      setError(err.response?.data?.error || 'Update failed');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function copyShort() {
+    const ok = await copyToClipboard(link.short_url);
+    if (ok) {
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
-    });
+    }
   }
 
   const expired = link.expires_at && new Date(link.expires_at) < new Date();
@@ -73,7 +126,7 @@ export default function LinkCard({ link, onDelete }) {
             <a
               href={link.short_url}
               target="_blank"
-              rel="noopener noreferrer"
+              rel="noopener"
               className="text-[13px] font-mono text-ink hover:text-brand-500 transition-colors truncate"
             >
               {link.short_url}
@@ -118,6 +171,14 @@ export default function LinkCard({ link, onDelete }) {
           >
             {checking ? 'checking…' : 'check'}
           </button>
+          <button
+            type="button"
+            onClick={startEdit}
+            disabled={!link.owner_token}
+            className="btn-secondary py-1.5 px-2.5 text-[11px] font-mono disabled:opacity-50"
+          >
+            {editing ? 'cancel' : 'edit'}
+          </button>
           <Link
             to={`/analytics/${link.short_code}`}
             state={{ ownerToken: link.owner_token }}
@@ -135,6 +196,51 @@ export default function LinkCard({ link, onDelete }) {
           </button>
         </div>
       </div>
+      {editing && (
+        <form onSubmit={handleSaveEdit} className="mt-3 pt-3 border-t border-surface-line space-y-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div>
+              <label className="block text-[10px] font-mono uppercase tracking-[0.08em] text-ink-dim mb-1">
+                Destination URL
+              </label>
+              <input
+                type="url"
+                value={editUrl}
+                onChange={(e) => setEditUrl(e.target.value)}
+                className="field-input py-1.5 text-[12px]"
+                required
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] font-mono uppercase tracking-[0.08em] text-ink-dim mb-1">
+                Expires at (clear to remove)
+              </label>
+              <input
+                type="datetime-local"
+                value={editExpiresAt}
+                onChange={(e) => setEditExpiresAt(e.target.value)}
+                className="field-input py-1.5 text-[12px]"
+              />
+            </div>
+          </div>
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setEditing(false)}
+              className="btn-secondary py-1 px-2.5 text-[11px] font-mono"
+            >
+              cancel
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="btn-primary py-1 px-3 text-[11px] font-mono disabled:opacity-50"
+            >
+              {saving ? 'saving…' : 'save changes'}
+            </button>
+          </div>
+        </form>
+      )}
       {error && (
         <p className="mt-2 text-[11px] font-mono text-accent-rose">{error}</p>
       )}

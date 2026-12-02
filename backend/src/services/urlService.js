@@ -169,7 +169,7 @@ async function createShortUrl({ longUrl, alias, expiresAt, webhook }) {
 async function resolveShortCode(shortCode) {
   // Redis first (returns null fast if Redis circuit breaker is OPEN)
   const cached = await getCachedUrl(shortCode);
-  if (cached) {
+  if (cached && cached.urlId && cached.longUrl) {
     if (cached.expiresAt && new Date(cached.expiresAt) < new Date()) {
       await markAndEmitExpired(cached.urlId, shortCode, cached.longUrl, cached.expiresAt);
       return null;

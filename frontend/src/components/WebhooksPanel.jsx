@@ -6,6 +6,7 @@ import {
   fetchWebhooks,
   retryWebhookDelivery,
 } from '../services/api';
+import { copyToClipboard } from '../utils/clipboard';
 
 const ALL_EVENTS = [
   'link.created',
@@ -23,7 +24,7 @@ const DELIVERY_BADGE = {
   pending: 'text-ink-dim bg-surface-elevated border-surface-line',
 };
 
-export default function WebhooksPanel({ code, ownerToken }) {
+export default function WebhooksPanel({ code, ownerToken, totalClicks }) {
   const [webhooks, setWebhooks] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -55,8 +56,19 @@ export default function WebhooksPanel({ code, ownerToken }) {
   }
 
   useEffect(() => {
+    setExpandedId(null);
+    setDeliveriesByHook({});
+    setNewSecret('');
     loadWebhooks();
   }, [code, ownerToken]);
+
+  useEffect(() => {
+    if (!expandedId) return;
+    const timer = setTimeout(() => {
+      loadDeliveries(expandedId);
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [totalClicks, expandedId]);
 
   function toggleEvent(evt) {
     setSelectedEvents((prev) =>
@@ -125,6 +137,9 @@ export default function WebhooksPanel({ code, ownerToken }) {
     try {
       await retryWebhookDelivery(code, ownerToken, webhookId, deliveryId);
       await loadDeliveries(webhookId);
+      setTimeout(() => {
+        loadDeliveries(webhookId);
+      }, 900);
     } catch (err) {
       setError(err.response?.data?.error || 'Retry failed');
     } finally {
@@ -132,11 +147,12 @@ export default function WebhooksPanel({ code, ownerToken }) {
     }
   }
 
-  function copySecret() {
-    navigator.clipboard.writeText(newSecret).then(() => {
+  async function copySecret() {
+    const ok = await copyToClipboard(newSecret);
+    if (ok) {
       setSecretCopied(true);
       setTimeout(() => setSecretCopied(false), 1500);
-    });
+    }
   }
 
   return (

@@ -33,6 +33,7 @@ const {
   redirectLimiter,
   analyticsLimiter,
   mutateLimiter,
+  opsMutateLimiter,
 } = require('../middleware/rateLimiter');
 const { idempotencyMiddleware } = require('../middleware/idempotency');
 const { requireAdminAuth, requireCronOrAdminAuth } = require('../middleware/adminAuth');
@@ -52,13 +53,13 @@ router.post('/api/shorten', createLimiter, idempotencyMiddleware, shorten);
 router.get('/api/analytics/:code/stream', analyticsLimiter, streamAnalytics);
 router.get('/api/analytics/:code', analyticsLimiter, analytics);
 router.get('/api/links/:code/health', analyticsLimiter, getHealth);
-router.post('/api/links/:code/health/check', mutateLimiter, triggerHealthCheck);
-router.patch('/api/links/:code/health', mutateLimiter, updateHealthMonitoring);
-router.post('/api/links/:code/webhooks', mutateLimiter, createWebhookHandler);
+router.post('/api/links/:code/health/check', opsMutateLimiter, triggerHealthCheck);
+router.patch('/api/links/:code/health', opsMutateLimiter, updateHealthMonitoring);
+router.post('/api/links/:code/webhooks', opsMutateLimiter, createWebhookHandler);
 router.get('/api/links/:code/webhooks', analyticsLimiter, listWebhooksHandler);
-router.delete('/api/links/:code/webhooks/:webhookId', mutateLimiter, deleteWebhookHandler);
+router.delete('/api/links/:code/webhooks/:webhookId', opsMutateLimiter, deleteWebhookHandler);
 router.get('/api/links/:code/webhooks/:webhookId/deliveries', analyticsLimiter, listDeliveriesHandler);
-router.post('/api/links/:code/webhooks/:webhookId/deliveries/:deliveryId/retry', mutateLimiter, retryDeliveryHandler);
+router.post('/api/links/:code/webhooks/:webhookId/deliveries/:deliveryId/retry', opsMutateLimiter, retryDeliveryHandler);
 router.delete('/api/links/:code', mutateLimiter, deleteLink);
 router.patch('/api/links/:code', mutateLimiter, updateLink);
 

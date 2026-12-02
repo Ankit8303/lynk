@@ -34,16 +34,34 @@ export default function AdminDlq() {
     setLoading(true);
     setError('');
     try {
-      const [dlqRes, statsRes, cbRes] = await Promise.all([
+      const [dlqResult, statsResult, cbResult] = await Promise.allSettled([
         fetchDlqJobs(key, { status: statusFilter, jobType: jobTypeFilter || undefined }),
         fetchQueueStats(key),
         fetchCircuitBreakers(key),
       ]);
-      setDlqItems(dlqRes.items || []);
-      setQueueStats(statsRes);
-      setBreakers(cbRes.circuitBreakers || null);
-    } catch (err) {
-      setError(err.response?.data?.error || 'Failed to load admin operations data');
+
+      const errors = [];
+      if (dlqResult.status === 'fulfilled') {
+        setDlqItems(dlqResult.value.items || []);
+      } else {
+        errors.push(dlqResult.reason?.response?.data?.error || 'Failed to load DLQ jobs');
+      }
+
+      if (statsResult.status === 'fulfilled') {
+        setQueueStats(statsResult.value);
+      } else {
+        errors.push(statsResult.reason?.response?.data?.error || 'Failed to load queue stats');
+      }
+
+      if (cbResult.status === 'fulfilled') {
+        setBreakers(cbResult.value.circuitBreakers || null);
+      } else {
+        errors.push(cbResult.reason?.response?.data?.error || 'Failed to load circuit breakers');
+      }
+
+      if (errors.length > 0) {
+        setError(errors[0]);
+      }
     } finally {
       setLoading(false);
     }
@@ -167,8 +185,14 @@ export default function AdminDlq() {
 
             {queueStats && (
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-px bg-surface-line border border-surface-line rounded-xl overflow-hidden">
-                <StatCell label="pending queue" value={queueStats.queue?.pending ?? 0} />
-                <StatCell label="scheduled retries" value={queueStats.queue?.retrying ?? 0} />
+                <StatCell
+                  label="pending queue"
+                  value={queueStats.queue?.unavailable ? 'N/A' : (queueStats.queue?.pending ?? 0)}
+                />
+                <StatCell
+                  label="scheduled retries"
+                  value={queueStats.queue?.unavailable ? 'N/A' : (queueStats.queue?.retrying ?? 0)}
+                />
                 <StatCell label="dlq unreplayed" value={queueStats.dlqUnreplayed ?? 0} />
                 <StatCell label="completed jobs" value={queueStats.jobsByStatus?.completed ?? 0} />
               </div>
@@ -294,7 +318,7 @@ function StatCell({ label, value }) {
     <div className="bg-surface-base px-4 py-4">
       <div className="text-[10px] font-mono uppercase tracking-wider text-ink-dim">{label}</div>
       <div className="text-[22px] font-semibold tracking-tight text-ink mt-0.5 tabular-nums">
-        {Number(value).toLocaleString()}
+        {typeof value === 'number' ? value.toLocaleString() : value}
       </div>
     </div>
   );

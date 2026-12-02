@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { Link } from 'react-router-dom';
+import { copyToClipboard } from '../utils/clipboard';
 
 export default function ShortUrlResult({ result, onDismiss }) {
   const [copied, setCopied] = useState(false);
@@ -8,11 +9,12 @@ export default function ShortUrlResult({ result, onDismiss }) {
   const [showToken, setShowToken] = useState(false);
   const [showQr, setShowQr] = useState(false);
 
-  function copy(text, setter) {
-    navigator.clipboard.writeText(text).then(() => {
+  async function copy(text, setter) {
+    const ok = await copyToClipboard(text);
+    if (ok) {
       setter(true);
       setTimeout(() => setter(false), 1500);
-    });
+    }
   }
 
   return (
@@ -25,7 +27,7 @@ export default function ShortUrlResult({ result, onDismiss }) {
           <a
             href={result.short_url}
             target="_blank"
-            rel="noopener noreferrer"
+            rel="noopener"
             className="flex-1 text-[13px] font-mono text-ink truncate hover:text-brand-500 transition-colors"
           >
             {result.short_url}

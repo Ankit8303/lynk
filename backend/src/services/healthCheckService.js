@@ -23,7 +23,7 @@ async function probeTargetUrl(longUrl, { timeoutMs = DEFAULT_TIMEOUT_MS, allowPr
       headers: { 'User-Agent': 'LynkHealthMonitor/1.0' },
     });
 
-    if (response.statusCode === 405 || response.statusCode === 501) {
+    if (response.statusCode === 403 || response.statusCode === 405 || response.statusCode === 501) {
       response = await safeHttpRequest(longUrl, {
         method: 'GET',
         timeoutMs,

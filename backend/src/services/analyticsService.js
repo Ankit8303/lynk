@@ -10,7 +10,7 @@ async function getAnalytics(shortCode) {
 
   const urlId = urlResult.rows[0].id;
 
-  const [totalResult, byDayResult, deviceResult, referrerResult] = await Promise.all([
+  const [totalResult, byDayResult, deviceResult, referrerResult, countryResult] = await Promise.all([
     // Total clicks
     db.query(`SELECT COUNT(*) AS total FROM analytics WHERE url_id = $1`, [urlId]),
 
@@ -33,9 +33,17 @@ async function getAnalytics(shortCode) {
 
     // Top referrers
     db.query(
-      `SELECT COALESCE(referrer, 'Direct') AS referrer, COUNT(*) AS count
+      `SELECT COALESCE(NULLIF(referrer, ''), 'Direct') AS referrer, COUNT(*) AS count
        FROM analytics WHERE url_id = $1
-       GROUP BY referrer ORDER BY count DESC LIMIT 10`,
+       GROUP BY COALESCE(NULLIF(referrer, ''), 'Direct') ORDER BY count DESC LIMIT 10`,
+      [urlId]
+    ),
+
+    // Top countries / locations
+    db.query(
+      `SELECT COALESCE(NULLIF(TRIM(country), ''), 'Unknown') AS country, COUNT(*) AS count
+       FROM analytics WHERE url_id = $1
+       GROUP BY COALESCE(NULLIF(TRIM(country), ''), 'Unknown') ORDER BY count DESC LIMIT 10`,
       [urlId]
     ),
   ]);
@@ -52,6 +60,10 @@ async function getAnalytics(shortCode) {
     }, {}),
     topReferrers: referrerResult.rows.map((r) => ({
       referrer: r.referrer,
+      count: parseInt(r.count, 10),
+    })),
+    topCountries: countryResult.rows.map((r) => ({
+      country: r.country,
       count: parseInt(r.count, 10),
     })),
   };

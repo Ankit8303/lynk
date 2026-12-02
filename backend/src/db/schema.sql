@@ -23,6 +23,7 @@ CREATE INDEX IF NOT EXISTS idx_urls_alias     ON urls(custom_alias) WHERE custom
 -- Analytics table: append-only click log
 CREATE TABLE IF NOT EXISTS analytics (
   id          uuid         PRIMARY KEY DEFAULT gen_random_uuid(),
+  event_id    uuid         UNIQUE,
   url_id      uuid         NOT NULL REFERENCES urls(id) ON DELETE CASCADE,
   clicked_at  timestamptz  NOT NULL DEFAULT now(),
   referrer    text,

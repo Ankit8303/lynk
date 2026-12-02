@@ -128,10 +128,18 @@ const mutateLimiter = makeRateLimiter({
   message: 'Too many edit/delete attempts. Try again later.',
 });
 
+const opsMutateLimiter = makeRateLimiter({
+  window: process.env.RATE_LIMIT_OPS_WINDOW || '1 m',
+  max: intEnv('RATE_LIMIT_OPS_MAX', 30),
+  prefix: 'rl:ops',
+  message: 'Too many health check or webhook requests, please try again shortly.',
+});
+
 module.exports = {
   makeRateLimiter,
   createLimiter,
   redirectLimiter,
   analyticsLimiter,
   mutateLimiter,
+  opsMutateLimiter,
 };

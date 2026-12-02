@@ -12,12 +12,18 @@ export function useRealtimeAnalytics(code, ownerToken) {
   const [lastUpdatedAt, setLastUpdatedAt] = useState(null);
 
   const lastEventIdRef = useRef(null);
+  const hasDataRef = useRef(false);
 
   useEffect(() => {
+    lastEventIdRef.current = null;
+    hasDataRef.current = false;
+    setData(null);
+    setLastUpdatedAt(null);
+
     if (!code || !ownerToken) {
-      setData(null);
+      setLoading(false);
+      setError('');
       setConnectionStatus('idle');
-      lastEventIdRef.current = null;
       return;
     }
 
@@ -27,18 +33,23 @@ export function useRealtimeAnalytics(code, ownerToken) {
     let pollTimer = null;
     let consecutiveFailures = 0;
 
-    async function loadInitialAndPoll(showLoader) {
+    async function loadSnapshot(showLoader) {
       if (showLoader) setLoading(true);
       try {
         const result = await fetchAnalytics(code, ownerToken);
         if (!cancelled) {
+          hasDataRef.current = true;
           setData(result);
           setError('');
           setLastUpdatedAt(new Date().toISOString());
         }
       } catch (err) {
         if (!cancelled) {
+          const status = err.response?.status;
           setError(err.response?.data?.error || 'Failed to load analytics');
+          if (status === 401 || status === 404) {
+            setConnectionStatus('error');
+          }
         }
       } finally {
         if (!cancelled && showLoader) setLoading(false);
@@ -48,9 +59,9 @@ export function useRealtimeAnalytics(code, ownerToken) {
     function startPollingFallback() {
       if (cancelled) return;
       setConnectionStatus('polling');
-      loadInitialAndPoll(!data);
+      loadSnapshot(!hasDataRef.current);
       pollTimer = setInterval(() => {
-        loadInitialAndPoll(false);
+        loadSnapshot(false);
       }, POLL_INTERVAL_MS);
     }
 
@@ -97,8 +108,10 @@ export function useRealtimeAnalytics(code, ownerToken) {
         consecutiveFailures = 0;
         if (!cancelled) {
           setConnectionStatus('live');
-          setLoading(false);
           setError('');
+          if (hasDataRef.current) {
+            setLoading(false);
+          }
         }
 
         const reader = res.body.getReader();
@@ -111,7 +124,7 @@ export function useRealtimeAnalytics(code, ownerToken) {
           if (done) break;
 
           buffer += decoder.decode(value, { stream: true });
-          const frames = buffer.split('\n\n');
+          const frames = buffer.split(/\r?\n\r?\n/);
           buffer = frames.pop() || '';
 
           for (const frame of frames) {
@@ -120,7 +133,7 @@ export function useRealtimeAnalytics(code, ownerToken) {
             let eventId = null;
             let rawData = '';
 
-            for (const line of frame.split('\n')) {
+            for (const line of frame.split(/\r?\n/)) {
               if (line.startsWith('retry:')) {
                 const parsedRetry = parseInt(line.slice(6).trim(), 10);
                 if (Number.isFinite(parsedRetry) && parsedRetry > 0) retryMs = parsedRetry;
@@ -129,7 +142,7 @@ export function useRealtimeAnalytics(code, ownerToken) {
               } else if (line.startsWith('event:')) {
                 eventType = line.slice(6).trim();
               } else if (line.startsWith('data:')) {
-                rawData += line.slice(5).trim();
+                rawData += line.slice(5).replace(/^ /, '');
               }
             }
 
@@ -141,8 +154,10 @@ export function useRealtimeAnalytics(code, ownerToken) {
               try {
                 const parsed = JSON.parse(rawData);
                 if (!cancelled) {
+                  hasDataRef.current = true;
                   setData(parsed);
                   setLastUpdatedAt(parsed.updatedAt || new Date().toISOString());
+                  setLoading(false);
                   setError('');
                 }
               } catch {
@@ -172,6 +187,7 @@ export function useRealtimeAnalytics(code, ownerToken) {
 
     setLoading(true);
     setError('');
+    loadSnapshot(true);
     connectSse();
 
     return () => {
@@ -186,6 +202,7 @@ export function useRealtimeAnalytics(code, ownerToken) {
     if (!code || !ownerToken) return;
     try {
       const result = await fetchAnalytics(code, ownerToken);
+      hasDataRef.current = true;
       setData(result);
       setLastUpdatedAt(new Date().toISOString());
       setError('');

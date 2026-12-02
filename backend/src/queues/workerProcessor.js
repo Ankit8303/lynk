@@ -193,10 +193,19 @@ async function processJob(job, options = {}) {
         { attempt: nextAttempt, timestamp: nowIso, error: err.message, delayMs, nextRunAt: nextRunAtIso },
       ];
 
-      await redis.zadd(keys.retry, {
-        score: nextRunAtMs,
-        member: JSON.stringify(updatedJob),
-      });
+      try {
+        await redis.zadd(keys.retry, {
+          score: nextRunAtMs,
+          member: JSON.stringify(updatedJob),
+        });
+      } catch (redisRetryErr) {
+        logger.warn('Could not schedule retry in Redis sorted set; relying on PostgreSQL audit schedule', {
+          event: 'queue.retry.redis_unavailable',
+          jobId: job.id,
+          eventId: job.eventId,
+          error: redisRetryErr,
+        });
+      }
 
       await syncJobAudit(updatedJob, 'retrying', {
         nextRunAt: nextRunAtMs,
@@ -270,7 +279,7 @@ async function drainPgFallbackJobs(options = {}) {
         const res = await client.query(
           `SELECT id, event_id, job_type, payload, correlation_id, attempts, max_attempts, retry_history, created_at
            FROM background_jobs
-           WHERE status = 'pending'
+           WHERE status = 'pending' OR (status = 'retrying' AND next_run_at <= now())
            ORDER BY created_at ASC
            LIMIT $1
            FOR UPDATE SKIP LOCKED`,
@@ -329,13 +338,23 @@ async function drainQueueBatch({
   jitter = true,
   includePgFallback = true,
 } = {}) {
-  const promoted = await promoteDueRetries({ prefix, redisClient, batchSize: maxJobs });
+  let promoted = 0;
   const results = [];
 
-  for (let i = 0; i < maxJobs; i++) {
-    const outcome = await processNextJob({ prefix, redisClient, handlers, jitter });
-    if (!outcome) break;
-    results.push(outcome);
+  try {
+    promoted = await promoteDueRetries({ prefix, redisClient, batchSize: maxJobs });
+
+    for (let i = 0; i < maxJobs; i++) {
+      const outcome = await processNextJob({ prefix, redisClient, handlers, jitter });
+      if (!outcome) break;
+      results.push(outcome);
+    }
+  } catch (redisErr) {
+    logger.warn('Redis queue drain failed; continuing to PostgreSQL fallback outbox', {
+      event: 'queue.redis.drain_failed',
+      prefix,
+      error: redisErr,
+    });
   }
 
   if (includePgFallback && prefix === DEFAULT_QUEUE_PREFIX && results.length < maxJobs) {
@@ -352,10 +371,52 @@ async function drainQueueBatch({
   return { promoted, processed: results.length, results };
 }
 
+/**
+ * In serverless runtimes (e.g. Vercel) without QStash, there is no long-lived
+ * embedded worker. Drain the queue via waitUntil when available, or a bounded
+ * inline drain so events are not stranded until a daily cron runs.
+ */
+async function drainInServerlessIfNeeded(req, { driver, maxJobs = 10, timeoutMs = 1500, prefix, redisClient } = {}) {
+  if (process.env.NODE_ENV === 'test') return null;
+  const isServerless = Boolean(req?.app?.get('serverless') || process.env.VERCEL);
+  if (!isServerless || driver === 'qstash') return null;
+
+  const drainPromise = drainQueueBatch({
+    ...(prefix ? { prefix } : {}),
+    ...(redisClient ? { redisClient } : {}),
+    maxJobs,
+  }).catch((err) => {
+    logger.warn('Serverless queue drain failed', {
+      event: 'queue.serverless.drain_failed',
+      error: err,
+    });
+    return null;
+  });
+
+  const vercelCtx = globalThis[Symbol.for('@vercel/request-context')]?.get?.();
+  if (vercelCtx && typeof vercelCtx.waitUntil === 'function') {
+    vercelCtx.waitUntil(drainPromise);
+    return null;
+  }
+
+  let timer;
+  try {
+    return await Promise.race([
+      drainPromise,
+      new Promise((resolve) => {
+        timer = setTimeout(() => resolve(null), timeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 module.exports = {
   processJob,
   processNextJob,
   promoteDueRetries,
   drainQueueBatch,
+  drainInServerlessIfNeeded,
   moveToDeadLetterQueue,
 };

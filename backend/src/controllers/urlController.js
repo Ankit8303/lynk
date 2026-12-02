@@ -1,11 +1,30 @@
 const crypto = require('crypto');
 const { createShortUrl, resolveShortCode, deleteShortUrl, updateShortUrl } = require('../services/urlService');
 const { enqueueClickEvent } = require('../queues/analyticsQueue');
+const { drainInServerlessIfNeeded } = require('../queues/workerProcessor');
+const { extractBearerToken } = require('../utils/linkAuth');
 const { validateLongUrl, validateAlias } = require('../utils/urlValidator');
 const { hashIp, getClientIp } = require('../utils/ipUtils');
 const { getRequestId } = require('../utils/requestContext');
 const { logger } = require('../utils/logger');
 const db = require('../db/connection');
+
+function extractCountryCode(req) {
+  const candidates = [
+    req.headers['x-vercel-ip-country'],
+    req.headers['cf-ipcountry'],
+    req.headers['cloudfront-viewer-country'],
+    req.headers['x-country-code'],
+  ];
+  for (const raw of candidates) {
+    if (typeof raw !== 'string') continue;
+    const code = raw.trim().toUpperCase();
+    if (/^[A-Z]{2}$/.test(code) && code !== 'XX' && code !== 'T1') {
+      return code;
+    }
+  }
+  return null;
+}
 
 async function shorten(req, res, next) {
   try {
@@ -60,15 +79,16 @@ async function redirect(req, res, next) {
 
     // Publish click event to durable queue without blocking on DB analytics processing
     const ip = getClientIp(req);
+    let enqueueResult = null;
     try {
-      await enqueueClickEvent({
+      enqueueResult = await enqueueClickEvent({
         eventId: crypto.randomUUID(),
         urlId: url.urlId,
         shortCode: code,
         longUrl: url.longUrl,
         referrer: req.headers['referer'] || req.headers['referrer'] || null,
         userAgent: req.headers['user-agent'] || null,
-        country: null,
+        country: extractCountryCode(req),
         ipHash: hashIp(ip),
         clickedAt: new Date().toISOString(),
         correlationId: getRequestId(),
@@ -82,6 +102,10 @@ async function redirect(req, res, next) {
       });
     }
 
+    if (enqueueResult) {
+      await drainInServerlessIfNeeded(req, { driver: enqueueResult.driver, maxJobs: 10 });
+    }
+
     res.redirect(302, url.longUrl);
   } catch (err) {
     next(err);
@@ -91,7 +115,7 @@ async function redirect(req, res, next) {
 async function deleteLink(req, res, next) {
   try {
     const { code } = req.params;
-    const rawToken = (req.headers['authorization'] || '').replace('Bearer ', '');
+    const rawToken = extractBearerToken(req);
 
     if (!rawToken) return res.status(401).json({ error: 'Unauthorized' });
 
@@ -109,13 +133,13 @@ async function deleteLink(req, res, next) {
 async function updateLink(req, res, next) {
   try {
     const { code } = req.params;
-    const rawToken = (req.headers['authorization'] || '').replace('Bearer ', '');
+    const rawToken = extractBearerToken(req);
 
     if (!rawToken) return res.status(401).json({ error: 'Unauthorized' });
 
-    const { long_url, expires_at } = req.body;
+    const { long_url, expires_at } = req.body || {};
 
-    if (long_url) {
+    if (long_url !== undefined && long_url !== null) {
       const urlError = validateLongUrl(long_url);
       if (urlError) return res.status(400).json({ error: urlError });
     }

@@ -3,7 +3,7 @@ import LinkCard from '../components/LinkCard';
 import { Link } from 'react-router-dom';
 
 export default function Dashboard() {
-  const { links, removeLink } = useLocalLinks();
+  const { links, updateLocalLink, removeLink } = useLocalLinks();
 
   return (
     <main className="min-h-[calc(100vh-4rem)] py-14 px-6">
@@ -34,7 +34,12 @@ export default function Dashboard() {
         ) : (
           <div className="space-y-2.5">
             {links.map((link) => (
-              <LinkCard key={link.short_code} link={link} onDelete={removeLink} />
+              <LinkCard
+                key={link.short_code}
+                link={link}
+                onUpdate={updateLocalLink}
+                onDelete={removeLink}
+              />
             ))}
           </div>
         )}

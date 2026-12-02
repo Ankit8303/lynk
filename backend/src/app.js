@@ -37,14 +37,20 @@ const allowedOrigins = [
   ]),
 ];
 
+const isLocalDevOrigin = (origin) =>
+  process.env.NODE_ENV !== 'production' &&
+  /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
+
 app.use(
   cors({
     origin: (origin, cb) => {
       const normalized = origin ? origin.replace(/\/+$/, '') : '';
-      if (!origin || allowedOrigins.includes(normalized)) return cb(null, true);
+      if (!origin || allowedOrigins.includes(normalized) || isLocalDevOrigin(normalized)) {
+        return cb(null, true);
+      }
       cb(new Error('Not allowed by CORS'));
     },
-    methods: ['GET', 'POST', 'PATCH', 'DELETE'],
+    methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: [
       'Content-Type',
       'Authorization',

@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useEffect, useState, useMemo } from 'react';
 import { useParams, useLocation, Link } from 'react-router-dom';
 import {
   LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid,
@@ -25,10 +25,28 @@ const CONNECTION_BADGE = {
   idle: { dot: 'bg-ink-dim', text: 'text-ink-dim', label: 'idle' },
 };
 
+const REGION_NAMES = typeof Intl !== 'undefined' && Intl.DisplayNames
+  ? new Intl.DisplayNames(['en'], { type: 'region' })
+  : null;
+
+function formatCountry(code) {
+  if (!code || code === 'Unknown') return 'Unknown / Local';
+  if (/^[A-Z]{2}$/.test(code) && REGION_NAMES) {
+    try {
+      return `${REGION_NAMES.of(code)} (${code})`;
+    } catch {
+      return code;
+    }
+  }
+  return code;
+}
+
 function findStoredToken(code) {
   try {
     const items = JSON.parse(localStorage.getItem('lynk_links') || '[]');
-    return items.find((item) => item.short_code === code)?.owner_token || '';
+    const localToken = items.find((item) => item.short_code === code)?.owner_token || '';
+    if (localToken) return localToken;
+    return sessionStorage.getItem(`lynk_owner_token:${code}`) || '';
   } catch {
     return '';
   }
@@ -46,6 +64,11 @@ export default function Analytics() {
 
   const [ownerToken, setOwnerToken] = useState(initialToken);
   const [tokenInput, setTokenInput] = useState('');
+
+  useEffect(() => {
+    setOwnerToken(initialToken);
+    setTokenInput('');
+  }, [initialToken, code]);
 
   const {
     data,
@@ -66,8 +89,24 @@ export default function Analytics() {
 
   function handleTokenSubmit(e) {
     e.preventDefault();
-    if (!tokenInput.trim()) return;
-    setOwnerToken(tokenInput.trim());
+    const trimmed = tokenInput.trim();
+    if (!trimmed) return;
+    try {
+      sessionStorage.setItem(`lynk_owner_token:${code}`, trimmed);
+    } catch {
+      // ignore storage errors
+    }
+    setOwnerToken(trimmed);
+  }
+
+  function handleChangeToken() {
+    try {
+      sessionStorage.removeItem(`lynk_owner_token:${code}`);
+    } catch {
+      // ignore storage errors
+    }
+    setOwnerToken('');
+    setTokenInput('');
   }
 
   const devicePieData = data
@@ -135,8 +174,17 @@ export default function Analytics() {
         )}
 
         {error && (
-          <div className="card p-4 text-[12px] font-mono text-accent-rose mb-6">
-            {error}
+          <div className="card p-4 text-[12px] font-mono text-accent-rose mb-6 flex items-center justify-between gap-3 flex-wrap">
+            <span>{error}</span>
+            {ownerToken && (
+              <button
+                type="button"
+                onClick={handleChangeToken}
+                className="btn-secondary py-1 px-2.5 text-[11px] font-mono shrink-0"
+              >
+                change owner token
+              </button>
+            )}
           </div>
         )}
 
@@ -198,8 +246,8 @@ export default function Analytics() {
                       dataKey="clicks"
                       stroke="#EA580C"
                       strokeWidth={2}
-                      dot={{ fill: '#EA580C', strokeWidth: 0, r: 2.5 }}
-                      activeDot={{ r: 4 }}
+                      dot={{ fill: '#EA580C', strokeWidth: 0, r: data.clicksByDay.length === 1 ? 5 : 3 }}
+                      activeDot={{ r: 5 }}
                     />
                   </LineChart>
                 </ResponsiveContainer>
@@ -218,23 +266,25 @@ export default function Analytics() {
                 </span>
                 {devicePieData.length > 0 ? (
                   <div className="flex items-center gap-6">
-                    <ResponsiveContainer width={140} height={140}>
-                      <PieChart>
-                        <Pie
-                          data={devicePieData}
-                          cx="50%"
-                          cy="50%"
-                          innerRadius={42}
-                          outerRadius={62}
-                          dataKey="value"
-                          paddingAngle={2}
-                        >
-                          {devicePieData.map((entry) => (
-                            <Cell key={entry.name} fill={DEVICE_COLORS[entry.name] || '#6B7280'} stroke="none" />
-                          ))}
-                        </Pie>
-                      </PieChart>
-                    </ResponsiveContainer>
+                    <div className="w-[140px] h-[140px] shrink-0">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <PieChart>
+                          <Pie
+                            data={devicePieData}
+                            cx="50%"
+                            cy="50%"
+                            innerRadius={42}
+                            outerRadius={62}
+                            dataKey="value"
+                            paddingAngle={2}
+                          >
+                            {devicePieData.map((entry) => (
+                              <Cell key={entry.name} fill={DEVICE_COLORS[entry.name] || '#6B7280'} stroke="none" />
+                            ))}
+                          </Pie>
+                        </PieChart>
+                      </ResponsiveContainer>
+                    </div>
                     <div className="flex-1 space-y-1.5 text-[12px] font-mono">
                       {devicePieData.map((d) => (
                         <div key={d.name} className="flex items-center gap-2">
@@ -254,7 +304,7 @@ export default function Analytics() {
 
               <div className="card p-5">
                 <span className="text-[10px] font-mono uppercase tracking-[0.12em] text-ink-dim mb-4 block">
-                  top referrers
+                  top referrers (clicked from)
                 </span>
                 {data.topReferrers.length > 0 ? (
                   <div className="space-y-2 font-mono text-[12px]">
@@ -273,11 +323,32 @@ export default function Analytics() {
               </div>
             </div>
 
+            {/* Locations */}
+            <div className="card p-5">
+              <span className="text-[10px] font-mono uppercase tracking-[0.12em] text-ink-dim mb-4 block">
+                locations
+              </span>
+              {data.topCountries?.length > 0 ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-2 font-mono text-[12px]">
+                  {data.topCountries.map((c) => (
+                    <div key={c.country} className="flex items-center justify-between gap-3">
+                      <span className="text-ink truncate">{formatCountry(c.country)}</span>
+                      <span className="text-ink-muted tabular-nums shrink-0">{c.count}</span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-ink-dim text-[12px] font-mono py-6 text-center">
+                  no location data yet
+                </p>
+              )}
+            </div>
+
             {/* Destination Health Monitor */}
             <LinkHealthPanel code={code} ownerToken={ownerToken} />
 
             {/* Webhooks Configuration & Delivery History */}
-            <WebhooksPanel code={code} ownerToken={ownerToken} />
+            <WebhooksPanel code={code} ownerToken={ownerToken} totalClicks={data.totalClicks} />
           </div>
         )}
       </div>
@@ -290,7 +361,7 @@ function Stat({ label, value }) {
     <div className="bg-surface-base px-4 py-4">
       <div className="text-[10px] font-mono uppercase tracking-wider text-ink-dim">{label}</div>
       <div className="text-[24px] font-semibold tracking-tight text-ink mt-0.5 tabular-nums">
-        {value.toLocaleString()}
+        {Number(value || 0).toLocaleString()}
       </div>
     </div>
   );

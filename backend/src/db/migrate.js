@@ -52,6 +52,18 @@ async function runMigrations({ logger = console } = {}) {
   }
 }
 
+let migrationPromise = null;
+
+async function ensureMigrations({ logger = console } = {}) {
+  if (!migrationPromise) {
+    migrationPromise = runMigrations({ logger }).catch((err) => {
+      migrationPromise = null;
+      throw err;
+    });
+  }
+  return migrationPromise;
+}
+
 if (require.main === module) {
   runMigrations()
     .then((applied) => {
@@ -75,4 +87,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { runMigrations };
+module.exports = { runMigrations, ensureMigrations };

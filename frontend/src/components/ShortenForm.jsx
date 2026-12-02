@@ -30,10 +30,11 @@ export default function ShortenForm({ onSuccess }) {
 
     setLoading(true);
     try {
+      const expiresIso = expiresAt ? new Date(expiresAt).toISOString() : undefined;
       const data = await shortenUrl({
         longUrl: longUrl.trim(),
         alias: alias.trim() || undefined,
-        expiresAt: expiresAt || undefined,
+        expiresAt: expiresIso,
         idempotencyKey: idempotencyKey.trim() || undefined,
       });
       onSuccess(data);
@@ -42,6 +43,10 @@ export default function ShortenForm({ onSuccess }) {
       setExpiresAt('');
       setIdempotencyKey(makeKey());
     } catch (err) {
+      const status = err.response?.status;
+      if (status && status >= 400 && status < 500) {
+        setIdempotencyKey(makeKey());
+      }
       setError(err.response?.data?.error || 'Something went wrong. Please try again.');
     } finally {
       setLoading(false);
@@ -88,6 +93,7 @@ export default function ShortenForm({ onSuccess }) {
                 onChange={(e) => updateField(setAlias, e.target.value)}
                 placeholder="my-link"
                 pattern="[a-zA-Z0-9_-]{2,50}"
+                title="2–50 characters: letters, numbers, underscores, hyphens only"
                 className="field-input py-2"
               />
             </div>

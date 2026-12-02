@@ -1,10 +1,14 @@
 const crypto = require('crypto');
+const { EventEmitter } = require('events');
 const { Client: QStashClient } = require('@upstash/qstash');
 const db = require('../db/connection');
 const { getRedisClient } = require('../services/cacheService');
 const { redisBreaker } = require('../services/circuitBreakers');
 const { getRequestId } = require('../utils/requestContext');
 const { logger } = require('../utils/logger');
+
+const queueEvents = new EventEmitter();
+queueEvents.setMaxListeners(50);
 
 const DEFAULT_QUEUE_PREFIX = process.env.QUEUE_PREFIX || 'lynk:q';
 const DEFAULT_MAX_ATTEMPTS = parseInt(process.env.QUEUE_MAX_ATTEMPTS, 10) || 5;
@@ -118,6 +122,8 @@ async function enqueueJob(jobType, payload, options = {}) {
       correlationId: envelope.correlationId,
     });
 
+    queueEvents.emit('enqueued', { prefix, jobType, jobId: envelope.id });
+
     return { driver: 'redis', job: envelope };
   } catch (redisErr) {
     // Fallback to PostgreSQL background_jobs when Redis circuit breaker is OPEN or failing
@@ -144,6 +150,8 @@ async function enqueueJob(jobType, payload, options = {}) {
       breakerState: redisBreaker.getState(),
       error: redisErr,
     });
+
+    queueEvents.emit('enqueued', { prefix, jobType, jobId: envelope.id });
 
     return { driver: 'postgres-fallback', job: envelope };
   }
@@ -173,4 +181,5 @@ module.exports = {
   isQStashConfigured,
   enqueueJob,
   getQueueStats,
+  queueEvents,
 };
