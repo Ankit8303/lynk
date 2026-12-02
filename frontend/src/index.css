@@ -1,0 +1,90 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ─── Theme tokens ─────────────────────────────────────── */
+:root {
+  --surface-base: #F5F2EB;
+  --surface-card: #FFFFFF;
+  --surface-elevated: #ECE8DF;
+  --surface-line: #DDD7CB;
+  --ink: #161513;
+  --ink-muted: #57534E;
+  --ink-dim: #78716C;
+  --ink-faint: #C7C1B5;
+  --heading-color: #161513;
+  --card-offset-shadow: 0 1px 2px rgba(22, 21, 19, 0.04), 4px 4px 0px 0px #DDD7CB;
+}
+
+.dark {
+  --surface-base: #121110;
+  --surface-card: #1A1917;
+  --surface-elevated: #23211E;
+  --surface-line: #2E2B27;
+  --ink: #F5F2EB;
+  --ink-muted: #A8A29E;
+  --ink-dim: #78716C;
+  --ink-faint: #44403C;
+  --heading-color: #FAF8F5;
+  --card-offset-shadow: 0 1px 2px rgba(0, 0, 0, 0.2), 4px 4px 0px 0px #272420;
+}
+
+/* ─── Base ─────────────────────────────────────────────── */
+@layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    @apply bg-surface-base text-ink font-sans antialiased;
+  }
+
+  ::selection {
+    background: rgba(234, 88, 12, 0.22);
+  }
+}
+
+/* ─── Components ───────────────────────────────────────── */
+@layer components {
+  .studio-panel {
+    background-color: var(--surface-card);
+    border: 1px solid var(--surface-line);
+    border-radius: 0.75rem;
+    box-shadow: var(--card-offset-shadow);
+  }
+
+  .card {
+    @apply bg-surface-card border border-surface-line rounded-xl;
+  }
+
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg
+           bg-brand-500 hover:bg-brand-600 text-white font-semibold text-[13px]
+           transition-colors duration-150
+           focus:outline-none focus:ring-2 focus:ring-brand-500/40 focus:ring-offset-2 focus:ring-offset-surface-base;
+  }
+
+  .btn-secondary {
+    @apply inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg
+           bg-surface-card hover:bg-surface-elevated
+           border border-surface-line
+           text-ink-muted hover:text-ink font-medium text-[13px] transition-colors duration-150
+           focus:outline-none focus:ring-2 focus:ring-brand-500/30;
+  }
+
+  .btn-ghost {
+    @apply inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg
+           text-[13px] font-medium text-ink hover:bg-surface-elevated
+           border border-surface-line transition-colors duration-150;
+  }
+
+  .field-input {
+    @apply w-full bg-surface-base border border-surface-line rounded-lg px-3.5 py-2.5
+           text-[13px] font-mono text-ink placeholder-ink-dim
+           focus:outline-none focus:ring-2 focus:ring-brand-500/25 focus:border-brand-500 transition-colors;
+  }
+
+  .section-eyebrow {
+    @apply inline-block text-[11px] font-mono tracking-[0.1em] uppercase text-brand-500 dark:text-brand-400 mb-2;
+  }
+}

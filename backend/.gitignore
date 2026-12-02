@@ -1,0 +1,22 @@
+# Dependencies
+node_modules/
+.npm/
+.cache/
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Build & coverage
+dist/
+build/
+coverage/
+.nyc_output/
+
+# Logs & runtime
+logs/
+*.log
+npm-debug.log*
+*.pid
+*.pid.lock
