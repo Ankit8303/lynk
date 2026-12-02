@@ -21,13 +21,13 @@ A fast, full-stack URL shortener with custom aliases, link expiration, QR code g
 
 ## Tech Stack
 
-### Backend (`curlix-backend`)
+### Backend (`lynk backend`)
 - **Runtime & Framework:** Node.js (`>=18.0.0`), Express `^4.19.2`
 - **Database:** PostgreSQL via `pg` `^8.12.0` (configured for Supabase SSL when `supabase.co`/`supabase.com` is in `DATABASE_URL`)
 - **Cache & Rate Limiting:** Upstash Redis (`@upstash/redis` `^1.41.1`) & `@upstash/ratelimit` `^2.2.4`
 - **Security & Validation:** `helmet`, `cors`, `bcrypt`, `validator`, `nanoid`, `ua-parser-js`
 
-### Frontend (`curlix-frontend`)
+### Frontend (`lynk frontend`)
 - **Framework & Build:** React `^18.3.1`, Vite `^5.3.4`, React Router `^6.24.1`
 - **Styling:** Tailwind CSS `^3.4.6`, PostCSS, Autoprefixer
 - **HTTP, Charts & QR:** `axios`, `recharts`, `qrcode.react`
